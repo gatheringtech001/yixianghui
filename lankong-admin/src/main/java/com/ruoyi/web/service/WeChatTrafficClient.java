@@ -27,35 +27,50 @@ public class WeChatTrafficClient {
         if (cached != null && date.equals(cachedDate) && System.currentTimeMillis()<cacheExpiry) return new LinkedHashMap<>(cached);
         Map<String,Object> result = new LinkedHashMap<>();
         result.put("date",date);
+        result.put("requestedDate",date);
         result.put("source","微信小程序数据分析");
         try {
             if (appId == null || appId.trim().isEmpty() || appSecret == null || appSecret.trim().isEmpty()) {
                 result.put("status","unavailable"); result.put("reason","小程序数据分析凭据未配置");
             } else {
                 String accessToken = accessToken();
-                JSONObject body = new JSONObject();
-                body.put("begin_date",date.replace("-","")); body.put("end_date",date.replace("-",""));
-                JSONObject response = post("https://api.weixin.qq.com/datacube/getweanalysisappiddailyvisittrend?access_token="+accessToken,body);
-                int code = response.getIntValue("errcode");
-                if (code != 0) {
-                    if (code==40001 || code==42001 || code==40014) tokenExpiry=0;
-                    result.put("status","unavailable"); result.put("reason",errorReason(code)); result.put("errorCode",code);
-                } else {
-                    JSONArray list=response.getJSONArray("list");
-                    JSONObject day=null;
-                    if (list!=null) for (int i=0;i<list.size();i++) {
-                        JSONObject item=list.getJSONObject(i);
-                        if (date.replace("-","").equals(item.getString("ref_date"))) { day=item; break; }
-                    }
-                    if (day==null || !day.containsKey("visit_uv") || !day.containsKey("visit_pv")) {
-                        result.put("status","pending"); result.put("reason","微信尚未返回该日访问数据");
+                for (int daysBack=0; daysBack<2; daysBack++) {
+                    String queryDate=LocalDate.parse(date).minusDays(daysBack).toString();
+                    result.put("date",queryDate);
+                    JSONObject body = new JSONObject();
+                    body.put("begin_date",queryDate.replace("-","")); body.put("end_date",queryDate.replace("-",""));
+                    JSONObject response = post("https://api.weixin.qq.com/datacube/getweanalysisappiddailyvisittrend?access_token="+accessToken,body);
+                    int code = response.getIntValue("errcode");
+                    if (code != 0) {
+                        if (code==40001 || code==42001 || code==40014) tokenExpiry=0;
+                        if (code==61503) {
+                            result.put("status","pending"); result.put("reason","微信访问统计正在生成，预计今日 11 点前更新");
+                            if (daysBack==0) continue;
+                        } else {
+                            result.put("status","unavailable"); result.put("reason",errorReason(code)); result.put("errorCode",code);
+                        }
                     } else {
-                        result.put("status","available");
-                        result.put("visitors",day.getLong("visit_uv")); result.put("pageViews",day.getLong("visit_pv"));
-                        result.put("newVisitors",day.getLong("visit_uv_new")); result.put("openCount",day.getLong("session_cnt"));
-                        result.put("averageStaySeconds",day.getBigDecimal("stay_time_uv"));
+                        JSONArray list=response.getJSONArray("list");
+                        JSONObject day=null;
+                        if (list!=null) for (int i=0;i<list.size();i++) {
+                            JSONObject item=list.getJSONObject(i);
+                            if (queryDate.replace("-","").equals(item.getString("ref_date"))) { day=item; break; }
+                        }
+                        if (day==null || !day.containsKey("visit_uv") || !day.containsKey("visit_pv")) {
+                            result.put("status","pending"); result.put("reason","微信尚未返回该日访问数据");
+                            if (daysBack==0) continue;
+                        } else {
+                            result.put("status","available");
+                            result.remove("reason");
+                            result.put("delayed",daysBack>0);
+                            result.put("visitors",day.getLong("visit_uv")); result.put("pageViews",day.getLong("visit_pv"));
+                            result.put("newVisitors",day.getLong("visit_uv_new")); result.put("openCount",day.getLong("session_cnt"));
+                            result.put("averageStaySeconds",day.getBigDecimal("stay_time_uv"));
+                        }
                     }
+                    break;
                 }
+                if (!"available".equals(result.get("status"))) result.put("date",date);
             }
         } catch (WeChatDataException e) {
             result.put("status","unavailable"); result.put("reason",errorReason(e.code)); result.put("errorCode",e.code);

@@ -8,7 +8,7 @@ import com.alibaba.fastjson2.JSONObject;
 public class MiniDashboardContractTest {
     static void check(boolean value) { if (!value) throw new AssertionError(); }
     static class FakeTraffic extends WeChatTrafficClient {
-        String body; int calls; int error; boolean broken;
+        String body; String fallbackBody; int dataCalls; int calls; int error; boolean broken;
         FakeTraffic(String response) throws Exception {
             body=response;
             for (String name:new String[]{"appId","appSecret"}) { Field f=WeChatTrafficClient.class.getDeclaredField(name); f.setAccessible(true); f.set(this,"synthetic-test"); }
@@ -21,7 +21,8 @@ public class MiniDashboardContractTest {
                 return JSONObject.parseObject(error==0?"{\"access_token\":\"synthetic\",\"expires_in\":7200}":"{\"errcode\":"+error+"}");
             }
             check(request.getString("begin_date").equals(request.getString("end_date")));
-            return JSONObject.parseObject(body);
+            dataCalls++;
+            return JSONObject.parseObject(dataCalls>1 && fallbackBody!=null?fallbackBody:body);
         }
     }
     public static void main(String[] args) throws Exception {
@@ -40,6 +41,17 @@ public class MiniDashboardContractTest {
         FakeTraffic zero=new FakeTraffic("{\"list\":[{\"ref_date\":\""+date+"\",\"visit_uv\":0,\"visit_pv\":0}]}"); check("available".equals(zero.yesterday().get("status")));
         FakeTraffic missing=new FakeTraffic("{\"list\":[]}"); check("pending".equals(missing.yesterday().get("status"))); check(!missing.yesterday().containsKey("visitors"));
         FakeTraffic wrongDate=new FakeTraffic("{\"list\":[{\"ref_date\":\"20000101\",\"visit_uv\":999,\"visit_pv\":999}]}"); check("pending".equals(wrongDate.yesterday().get("status")));
+        String previous=LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(2).toString().replace("-","");
+        FakeTraffic delayed=new FakeTraffic("{\"errcode\":61503,\"errmsg\":\"计算中\"}");
+        delayed.fallbackBody="{\"list\":[{\"ref_date\":\""+previous+"\",\"visit_uv\":13,\"visit_pv\":46}]}";
+        Map<String,Object> latest=delayed.yesterday();
+        check("available".equals(latest.get("status")) && Boolean.TRUE.equals(latest.get("delayed")));
+        check(previous.equals(latest.get("date").toString().replace("-","")) && !latest.containsKey("reason"));
+        check(!latest.get("requestedDate").equals(latest.get("date")));
+        delayed.yesterday(); check(delayed.calls==3);
+        FakeTraffic computing=new FakeTraffic("{\"errcode\":61503}");
+        check("pending".equals(computing.yesterday().get("status")) && !computing.yesterday().containsKey("visitors"));
+        check(date.equals(computing.yesterday().get("date").toString().replace("-","")));
         FakeTraffic denied=new FakeTraffic("{\"errcode\":48001}"); check("unavailable".equals(denied.yesterday().get("status"))); check(!denied.yesterday().containsKey("visitors"));
         FakeTraffic auth=new FakeTraffic("{}"); auth.error=40064; check(Integer.valueOf(40064).equals(auth.yesterday().get("errorCode")));
         FakeTraffic network=new FakeTraffic("{}"); network.broken=true; check(!network.yesterday().toString().contains("secret-url"));

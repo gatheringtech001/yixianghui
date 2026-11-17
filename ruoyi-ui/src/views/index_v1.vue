@@ -13,12 +13,12 @@
     <panel-group :totals="totals" :traffic="traffic" :loading="loading" />
     <section class="traffic-note" :class="{ unavailable: traffic.status && traffic.status !== 'available' }">
       <template v-if="traffic.status === 'available'">
-        <span><i class="el-icon-data-line" /> 昨日访问</span>
+        <span><i class="el-icon-data-line" /> {{ traffic.date }} 访问<span v-if="traffic.delayed">（昨日统计生成中）</span></span>
         <span>新访客 {{ formatMetric(traffic.newVisitors) }}</span>
         <span>打开次数 {{ formatMetric(traffic.openCount) }}</span>
         <span>人均停留 {{ formatMetric(traffic.averageStaySeconds, true) }} 秒</span>
       </template>
-      <span v-else>{{ trafficLoading ? '正在读取微信访问数据…' : (traffic.reason || '访问数据暂不可用') }}。访问数据按微信已出具的昨日统计展示，不是实时在线人数。</span>
+      <span v-else>{{ trafficLoading ? '正在读取微信访问数据…' : (traffic.reason || '访问数据暂不可用') }}</span>
     </section>
     <section class="summary-grid">
       <div v-for="item in secondaryCards" :key="item.label" class="summary-item"><span>{{ item.label }}</span><strong>{{ loading ? '—' : formatMetric(totals[item.key], item.money) }}<small v-if="item.money"> 元</small></strong></div>

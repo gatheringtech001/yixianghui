@@ -26,3 +26,12 @@ test('dashboard requests selected order cohort, guards races, and removes CRM an
   for (const source of [page, cards]) for (const old of ['81212', '102400', 'expectedData', 'getCharData']) assert.ok(!source.includes(old))
   assert.ok(page.includes('business-mobile'))
 })
+
+test('traffic labels use the returned date and distinguish delayed statistics', () => {
+  const page = readFileSync(new URL('../src/views/index_v1.vue', import.meta.url), 'utf8')
+  const cards = readFileSync(new URL('../src/views/dashboard/PanelGroup.vue', import.meta.url), 'utf8')
+  assert.ok(page.includes('{{ traffic.date }} 访问'))
+  assert.ok(page.includes('traffic.delayed'))
+  assert.ok(!page.includes('已出具的昨日统计'))
+  assert.ok(cards.includes('traffic.date'))
+})
