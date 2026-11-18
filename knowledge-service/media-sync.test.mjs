@@ -7,6 +7,7 @@ import { assertMediaIngestionComplete, mediaPoints, syncMedia } from "./media-sy
 import { contentHash } from './lib.mjs';
 import { visualEvidence } from './visual-tags.mjs';
 import { imageRevision } from './image-index.mjs';
+import { LunaImagePolicyBlocked } from './luna.mjs';
 const imageIndexer = async point => ({ ...point, payload: { ...point.payload, media: { ...point.payload.media,
   imageIndex: { version: 1, sourceRevision: imageRevision(point.payload), contentHash: 'a'.repeat(64),
     description: '餐桌和窗户', text: 'clean', face: false },
@@ -63,6 +64,45 @@ test('one failed new asset does not block other assets and succeeds on retry', a
 test('production publication cannot report success while ingestion has failed records', () => {
   assert.throws(() => assertMediaIngestionComplete({ failures: 1 }), /ingestion incomplete/i);
   assert.deepEqual(assertMediaIngestionComplete({ failures: 0, changedRecords: 2 }), { failures: 0, changedRecords: 2 });
+});
+
+test('policy-blocked image is isolated, omitted from finalization by exact hash, and retried after change', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-policy-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const other = { ...record, id: 'base:image:other' };
+  const changed = { ...record, text: 'updated input' };
+  const points = new Map();
+  let blocked = false, calls = 0;
+  const base = { version: 1, createdAt: '2026-10-19T00:00:00Z' };
+  const options = { manifestFile: path.join(root, 'manifest.json'), visualTagsDirectory: root,
+    imageIndexer: async point => {
+      if (point.payload.source_id === 'media:' + record.id && !point.text.includes('updated input')) {
+        calls++;
+        if (blocked) throw new LunaImagePolicyBlocked('policy rejection');
+      }
+      return imageIndexer(point);
+    },
+    store: { config: { collection: 'test' }, async ensureCollection() {},
+      async upsert(rows) { rows.forEach(row => points.set(row.id, row)); },
+      async deleteIds(ids) { ids.forEach(id => points.delete(id)); },
+      async api(route, request) { return { result: JSON.parse(request.body).ids.map(id => points.get(id)).filter(Boolean) }; } },
+    models: { async embed(texts) { return texts.map(() => [0.1]); } },
+  };
+  const batch = records => syncMedia({ ...options, snapshot: { ...base, records, partial: true } });
+  const final = records => syncMedia({ ...options, snapshot: { ...base, records: [], replacement: true,
+    replacementRecords: records.map(r => ({ id: r.id, sourceHash: contentHash(JSON.stringify(r)) })) } });
+  await batch([record]);
+  blocked = true;
+  const mixed = await batch([record, other]);
+  assert.equal(mixed.failures, 0); assert.equal(mixed.policyBlocked, 1); assert.equal(mixed.changedRecords, 1);
+  assert.equal(points.has(mediaPoints(record, base.createdAt)[0].id), false);
+  assert.equal((await batch([record])).policyBlocked, 1);
+  assert.equal(calls, 2);
+  await assert.rejects(final([changed, other]), /outdated/);
+  assert.equal((await final([record, other])).policyBits, 'AQ==');
+  await batch([changed, other]);
+  assert.equal((await final([changed, other])).policyBlocked, 0);
+  assert.equal(points.size, 2);
 });
 
 test('replacement finalization checks all hashes and points before deleting only owned stale media', async t => {

@@ -8,7 +8,7 @@ import { applyFileUsagePolicies, applyMediaUsagePolicy, readUsageReview } from '
 import { prepareImageIndex } from './image-index.mjs';
 import { currentImageIndex } from './image-index.mjs';
 import { FeishuSource } from './service.mjs';
-import { LunaReranker } from './luna.mjs';
+import { LunaImagePolicyBlocked, LunaReranker } from './luna.mjs';
 import { prepareVideoIndex, currentVideoIndex } from './video-index.mjs';
 
 export function mediaPoints(record, createdAt) {
@@ -57,10 +57,14 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   try { manifest = JSON.parse(await fs.readFile(manifestFile, "utf8")); }
   catch (error) { if (error.code !== "ENOENT") throw error; }
   manifest.failures = manifest.failures && typeof manifest.failures === 'object' ? manifest.failures : {};
+  manifest.policyBlocked = Object.assign(Object.create(null), manifest.policyBlocked);
   if (manifest.createdAt && snapshot.createdAt < manifest.createdAt) throw new Error("Stale media snapshot");
   const pending = [];
   const jobs = [];
   const sourceHash = record => contentHash(JSON.stringify(record));
+  const isQuarantined = (id, hash) => manifest.policyBlocked[id]?.sourceHash === hash
+    && manifest.policyBlocked[id]?.reason === 'foundry_image_content_policy';
+  const quarantined = new Set();
   const allPoints = snapshot.records.flatMap(record => mediaPoints(record, snapshot.createdAt));
   const recordByPoint = new Map(snapshot.records.flatMap(record =>
     mediaPoints(record, snapshot.createdAt).map(point => [point.id, record.id])));
@@ -89,6 +93,11 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   let payloadUpdates = 0;
   for (const record of snapshot.records) {
     if (ingestionFailures.has(record.id)) continue;
+    const hash = sourceHash(record);
+    if (record.media.kind === 'image' && isQuarantined(record.id, hash)) {
+      quarantined.add(record.id);
+      continue;
+    }
     const points = mediaPoints(record, snapshot.createdAt);
     try {
       for (const point of points) {
@@ -117,7 +126,13 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
           point.payload = applyFileUsagePolicies([point, ...siblings], reviews)[0].payload;
         }
       }
-    } catch (error) { failRecord(points[0], error); continue; }
+    } catch (error) {
+      if (record.media.kind === 'image' && error instanceof LunaImagePolicyBlocked) {
+        quarantined.add(record.id);
+        continue;
+      }
+      failRecord(points[0], error); continue;
+    }
     delete manifest.failures[record.id];
     const textHash = contentHash(JSON.stringify(points.map((point) => point.text)));
     const metadataHash = contentHash(JSON.stringify({ record, media: points.map(point => point.payload.media) }));
@@ -142,11 +157,23 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
     await fs.rename(`${manifestFile}.next`, manifestFile);
   };
   const failedAt = new Date().toISOString();
+  for (const id of quarantined) {
+    const record = snapshot.records.find(row => row.id === id);
+    const hash = sourceHash(record);
+    const prior = manifest.records[id];
+    if (!isQuarantined(id, hash) || prior?.pointIds?.length) {
+      const pointIds = mediaPoints(record, snapshot.createdAt).map(p => p.id);
+      await store.deleteIds([...new Set([...(prior?.pointIds ?? []), ...pointIds])]);
+      manifest.policyBlocked[id] = { sourceHash: hash, reason: 'foundry_image_content_policy', blockedAt: failedAt };
+    }
+    delete manifest.records[id];
+    delete manifest.failures[id];
+  }
   for (const [id, error] of ingestionFailures) {
     const record = snapshot.records.find(item => item.id === id);
     manifest.failures[id] = { error, failedAt, sourceHash: record ? sourceHash(record) : undefined };
   }
-  if (ingestionFailures.size) await save();
+  if (ingestionFailures.size || quarantined.size) await save();
   for (let offset = 0; offset < pending.length; offset += 16) {
     const batch = pending.slice(offset, offset + 16);
     const vectors = await models.embed(batch.map((point) => point.text));
@@ -162,7 +189,14 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
     }
     await save();
   }
-  const expected = snapshot.replacementRecords?.filter(row => !retired.has(`media:${row.id}`));
+  const policyBlockedSourceIds = snapshot.replacement
+    ? snapshot.replacementRecords.filter(row => !retired.has(`media:${row.id}`) &&
+      !manifest.failures[row.id] && !manifest.records[row.id] &&
+      isQuarantined(row.id, row.sourceHash)).map(row => `media:${row.id}`)
+    : [...quarantined].map(id => `media:${id}`);
+  const policyExcluded = new Set(policyBlockedSourceIds);
+  const expected = snapshot.replacementRecords?.filter(row => !retired.has(`media:${row.id}`) &&
+    !policyExcluded.has(`media:${row.id}`));
   if (snapshot.replacement) {
     for (const row of expected) {
       if (manifest.failures[row.id] || manifest.records[row.id]?.sourceHash !== row.sourceHash ||
@@ -194,14 +228,23 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   }
   if (snapshot.replacement) {
     for (const id of Object.keys(manifest.failures)) if (!current.has(id)) delete manifest.failures[id];
+    for (const id of Object.keys(manifest.policyBlocked)) {
+      if (!policyExcluded.has(`media:${id}`)) delete manifest.policyBlocked[id];
+    }
     manifest.replacedAt = snapshot.createdAt;
   }
   manifest.createdAt = snapshot.createdAt;
   await save();
+  const policyBits = Buffer.alloc(Math.ceil((snapshot.replacementRecords?.length ?? 0) / 8));
+  if (snapshot.replacement && policyExcluded.size) snapshot.replacementRecords.forEach(({ id }, i) => {
+    if (policyExcluded.has(`media:${id}`)) policyBits[i >> 3] |= 1 << (i % 8);
+  });
   return { records: snapshot.records.length, indexedPoints: pending.length, changedRecords: completed,
     payloadUpdates, retiredRecords, removedRecords, replacement: snapshot.replacement === true, missingCandidates: missingCandidates.length,
     failures: (snapshot.failures?.length ?? 0) + ingestionFailures.size, failedRecords: [...ingestionFailures.keys()],
-    failureDetails: [...ingestionFailures].slice(0, 5).map(([id, error]) => ({ id, error })), retiredSourceIds };
+    failureDetails: [...ingestionFailures].slice(0, 5).map(([id, error]) => ({ id, error })), retiredSourceIds,
+    policyBlocked: policyExcluded.size,
+    ...(snapshot.replacement && policyExcluded.size ? { policyBits: policyBits.toString('base64') } : {}) };
 }
 
 export function assertMediaIngestionComplete(result) {
@@ -219,6 +262,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     models: new AzureModels({ baseUrl: process.env.AZURE_OPENAI_BASE_URL, apiKey: process.env.AZURE_OPENAI_KEY,
       apiVersion: process.env.AZURE_OPENAI_API_VERSION, embeddingModel: process.env.AZURE_EMBEDDING_MODEL }),
   });
-  console.log(JSON.stringify({ ...result, publicationHash: contentHash(bytes) }));
+  console.log(JSON.stringify({ ...result, failedRecords: result.failedRecords.slice(0, 3),
+    failureDetails: result.failureDetails.slice(0, 3).map(row => ({ ...row, error: row.error.slice(0, 160) })),
+    publicationHash: contentHash(bytes) }));
   assertMediaIngestionComplete(result);
 }

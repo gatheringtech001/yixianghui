@@ -8,6 +8,8 @@ export class LunaRerankError extends Error {
   }
 }
 
+export class LunaImagePolicyBlocked extends LunaRerankError {}
+
 function retrySeconds(headers) {
   const value = Number(headers.get("retry-after") ?? headers.get("x-ratelimit-reset-requests"));
   return Number.isFinite(value) && value > 0 ? Math.min(3600, Math.ceil(value)) : 60;
@@ -71,7 +73,14 @@ export class LunaReranker {
       throw new LunaRerankError("Luna rerank request failed or timed out");
     }
     if (!response.ok) {
-      await response.body?.cancel();
+      if (event === 'image_ingestion' && response.status === 400) {
+        const detail = await response.json().catch(() => null);
+        if (detail?.error?.code === 'content_policy_violation') {
+          throw new LunaImagePolicyBlocked('Foundry image content policy rejection');
+        }
+      } else {
+        await response.body?.cancel();
+      }
       if (response.status === 429) {
         throw new LunaRerankError("Luna rerank rate limit exceeded", {
           statusCode: 429, retryAfter: retrySeconds(response.headers),

@@ -89,7 +89,7 @@ const fs=require('fs');
 const snapshot=JSON.parse(fs.readFileSync('/var/lib/yixianghui-knowledge/media-snapshot.json','utf8'));
 let manifest={records:{}};try{manifest=JSON.parse(fs.readFileSync('/var/lib/yixianghui-knowledge/media-manifest.json','utf8'))}catch(e){if(e.code!=='ENOENT')throw e}
 const bits=Buffer.alloc(Math.ceil(snapshot.planRecords.length/8));
-snapshot.planRecords.forEach((row,i)=>{if(manifest.records[row.id]?.sourceHash===row.sourceHash&&!manifest.failures?.[row.id])bits[i>>3]|=1<<(i%8)});
+snapshot.planRecords.forEach((row,i)=>{if(!manifest.failures?.[row.id]&&(manifest.records[row.id]?.sourceHash===row.sourceHash||(manifest.policyBlocked?.[row.id]?.sourceHash===row.sourceHash&&manifest.policyBlocked?.[row.id]?.reason==='foundry_image_content_policy')))bits[i>>3]|=1<<(i%8)});
 console.log(JSON.stringify({planned:true,warmBits:bits.toString('base64'),publicationHash:'${hash}'}));
 PLAN
 exit 0
@@ -134,6 +134,12 @@ node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui
       console.log(JSON.stringify({ published: !snapshot.planRecords, planned: !!snapshot.planRecords, records: snapshot.records.length, ...receipt }));
       return receipt;
     }
+    if (snapshot.partial && !snapshot.replacement && receipt && Number.isSafeInteger(receipt.failures)
+        && receipt.failures > 0 && view?.executionState === 'Failed' && view.exitCode === 1
+        && (!view.startTime || Date.parse(view.startTime) >= submittedAt)) {
+      console.log(JSON.stringify({ mediaPublish: 'batch_incomplete', failures: receipt.failures }));
+      return receipt; // Only a current, hash-bound ingestion result can permit the next batch.
+    }
     if (["Failed", "Canceled", "TimedOut"].includes(view?.executionState)
         && (receipt || Date.parse(view.startTime) >= submittedAt)) throw new Error(`Media publish failed: ${view.executionState}; exit=${view.exitCode}; ` + safeDetail(view.error || view.executionMessage) + '; ' + safeDetail(view.output));
     if (attempt % 3 === 0) console.log(JSON.stringify({ mediaPublish: "running" }));
@@ -160,10 +166,13 @@ export async function publishMedia(file, publish = publishSnapshot) {
     snapshot.records.forEach((record, i) => { if (bits[i >> 3] & (1 << (i % 8))) warmIds.add(record.id); });
   }
   const batches = publicationBatches(snapshot, warmIds);
+  let failures = 0;
   for (let index = 0; index < batches.length; index++) {
-    await publish({ ...snapshot, replacement: false, records: batches[index], partial: true,
+    const receipt = await publish({ ...snapshot, replacement: false, records: batches[index], partial: true,
       refreshText: index === 0 });
+    failures += receipt?.failures ?? 0;
   }
+  if (failures) throw new Error(`Media ingestion incomplete: ${failures} record(s) pending retry; replacement withheld`);
   // A separate finalization receipt includes identities and hashes from ALL
   // batches. Never infer full coverage from the last partial batch.
   let final;
@@ -171,8 +180,23 @@ export async function publishMedia(file, publish = publishSnapshot) {
     replacementRecords: snapshot.records.map(record => ({ id: record.id,
       sourceHash: sourceHash(record) })) });
   if (publish === publishSnapshot && snapshot.replacement && final?.replacement !== true) throw new Error('Missing media replacement finalization receipt');
+  const policyBlockedSourceIds = [];
+  if (final?.policyBlocked || final?.policyBits) {
+    const bits = Buffer.from(final.policyBits || '', 'base64');
+    if (bits.length !== Math.ceil(snapshot.records.length / 8)
+        || (snapshot.records.length % 8 && bits.at(-1) >> (snapshot.records.length % 8))) {
+      throw new Error('Invalid image policy exclusion bitmap');
+    }
+    snapshot.records.forEach((record, i) => {
+      if (!(bits[i >> 3] & (1 << (i % 8)))) return;
+      if (record.media?.kind !== 'image') throw new Error('Nonimage in image policy exclusions');
+      policyBlockedSourceIds.push('media:' + record.id);
+    });
+    if (final.policyBlocked !== policyBlockedSourceIds.length) throw new Error('Image policy exclusion count mismatch');
+  }
   const result = { mediaPublicationComplete: true, snapshotSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
-    finalized: snapshot.replacement === true && final?.replacement === true, retiredSourceIds: final?.retiredSourceIds || [] };
+    finalized: snapshot.replacement === true && final?.replacement === true,
+    retiredSourceIds: [...(final?.retiredSourceIds || []), ...policyBlockedSourceIds], policyBlockedSourceIds };
   return result;
 }
 

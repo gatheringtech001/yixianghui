@@ -111,6 +111,45 @@ test('full multi-batch publication finalizes only after every batch succeeds', a
   let attempts = 0;
   await assert.rejects(publishMedia(file, async () => { if (++attempts === 2) throw new Error('transport failed'); }), /transport failed/);
   assert.equal(attempts, 2);
+  attempts = 0;
+  await assert.rejects(publishMedia(file, async batch => {
+    assert.equal(batch.partial, true);
+    return { failures: ++attempts === 1 ? 1 : 0 };
+  }), /1 record\(s\) pending retry/);
+  assert.equal(attempts, calls.length - 1);
   await fs.writeFile(file, JSON.stringify({ version: 1, replacement: true, partial: true, records }));
   await assert.rejects(publishMedia(file, () => assert.fail('must not publish incomplete data')), /incomplete/);
+});
+
+test('only the matching failed ingestion receipt lets processing proceed', async () => {
+  const snapshot = { version: 1, records: [{ id: 'a' }], partial: true };
+  const hash = crypto.createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+  for (const match of [true, false]) {
+    let submitted = false;
+    const operation = publishSnapshot(snapshot, { wait: async () => {}, command: args => {
+      if (args.includes('put')) { submitted = true; return ''; }
+      return JSON.stringify({ properties: { instanceView: submitted
+        ? { executionState: 'Failed', exitCode: 1, startTime: new Date().toISOString(),
+          output: JSON.stringify({ publicationHash: match ? hash : 'old', failures: 1 }) }
+        : { executionState: 'Succeeded', exitCode: 0 } } });
+    } });
+    if (match) assert.equal((await operation).failures, 1);
+    else await assert.rejects(operation, /Media publish failed/);
+  }
+});
+
+test('final receipt binds policy exclusions to exact image identities', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-policy-receipt-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'snapshot.json');
+  const rows = ['image', 'image', 'pdf'].map((kind, i) => ({ id: kind + ':' + i, media: { kind } }));
+  await fs.writeFile(file, JSON.stringify({ version: 1, replacement: true, records: rows }));
+  const publish = bits => publishMedia(file, async batch => batch.replacement
+    ? { replacement: true, policyBlocked: 1, policyBits: bits, retiredSourceIds: ['media:image:0'] }
+    : { failures: 0 });
+  const result = await publish('Ag==');
+  assert.equal(result.finalized, true);
+  assert.deepEqual(result.retiredSourceIds, ['media:image:0', 'media:image:1']);
+  assert.deepEqual(result.policyBlockedSourceIds, ['media:image:1']);
+  await assert.rejects(publish('BA=='), /Nonimage/);
 });

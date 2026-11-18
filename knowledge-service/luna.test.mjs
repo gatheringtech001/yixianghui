@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LunaReranker } from "./luna.mjs";
+import { LunaImagePolicyBlocked, LunaReranker } from "./luna.mjs";
 import { createServer } from "./server.mjs";
 
 const config = { url: "https://example.test/openai/v1/chat/completions", apiKey: "test-key", model: "gpt-5.6-luna" };
@@ -10,6 +10,18 @@ const candidates = [
 ];
 const answer = (order) => Response.json({
   choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ order }) } }],
+});
+
+test('only explicit image policy rejection is eligible for isolation', async t => {
+  const mocked = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    error: { code: 'content_policy_violation', message: 'private upstream detail' },
+  }, { status: 400 }));
+  const luna = new LunaReranker(config);
+  await assert.rejects(luna.complete({}, 'image_ingestion'), error =>
+    error instanceof LunaImagePolicyBlocked && !error.message.includes('private'));
+  await assert.rejects(luna.complete({}, 'video_ingestion'), error => !(error instanceof LunaImagePolicyBlocked));
+  mocked.mock.mockImplementation(async () => Response.json({ error: { code: 'invalid_image' } }, { status: 400 }));
+  await assert.rejects(luna.complete({}, 'image_ingestion'), error => !(error instanceof LunaImagePolicyBlocked));
 });
 
 test("Luna requests strict ranking IDs and preserves retrieval scores without invented relevance scores", async (context) => {
