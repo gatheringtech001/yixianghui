@@ -104,7 +104,7 @@ public class AppGoodsController extends BaseController
 
     {
 
-        startPage();
+        AppGoodsListPagination.startPage(appGoods);
 
         List<AppGoods> list = appGoodsService.selectAppGoodsList(appGoods);
 

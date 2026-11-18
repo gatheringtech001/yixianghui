@@ -101,7 +101,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="awardType != null  and awardType != ''"> and g.award_type = #{awardType}</if>
             <if test="status != null  and status != ''"> and g.status = #{status}</if>
         </where>
-        order by g.goods_id desc
+        <choose>
+            <when test="params.catalogPriceDirection == 'asc'">order by g.price asc, g.goods_id desc</when>
+            <when test="params.catalogPriceDirection == 'desc'">order by g.price desc, g.goods_id desc</when>
+            <otherwise>order by g.goods_id desc</otherwise>
+        </choose>
     </select>
     
     <select id="selectAppGoodsByGoodsId" parameterType="Long" resultMap="AppGoodsResult">
