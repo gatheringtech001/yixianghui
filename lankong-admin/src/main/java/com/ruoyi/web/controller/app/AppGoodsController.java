@@ -192,6 +192,8 @@ public class AppGoodsController extends BaseController
 
     {
 
+        EducationCopyPolicy.validate(appGoods);
+
         return toAjax(appGoodsService.insertAppGoods(appGoods));
 
     }
@@ -216,6 +218,8 @@ public class AppGoodsController extends BaseController
 
     {
 
+        EducationCopyPolicy.validate(appGoods);
+
         return toAjax(appGoodsService.updateAppGoods(appGoods));
 
     }
@@ -238,7 +242,7 @@ public class AppGoodsController extends BaseController
 
     @DeleteMapping("/{goodsIds}")
 
-    public AjaxResult remove(@PathVariable Long[] goodsIds)
+    public AjaxResult remove(@PathVariable("goodsIds") Long[] goodsIds)
 
     {
 

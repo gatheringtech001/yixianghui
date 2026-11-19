@@ -126,7 +126,7 @@
     <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize"
                 @pagination="getList" />
 
-    <listing-preview :visible.sync="previewVisible" :confirmable="previewConfirmable" :busy="saving" :name="form.goodsName" :cover="form.goodsCover" :status="form.status" :rows="previewRows" :sections="previewSections" @confirm="commitForm" />
+    <listing-preview :visible.sync="previewVisible" :confirmable="previewConfirmable" :busy="saving" :name="form.goodsName" :cover="form.goodsCover" :status="form.status" :rows="previewRows" :sections="previewSections" :notice="educationCopyNotice" @confirm="commitForm" />
     <!-- 添加或修改商品对话框 -->
     <el-dialog :title="title" :visible.sync="open" width="900px" custom-class="listing-editor" append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <el-form ref="form" :model="form" :rules="rules" label-width="100px"><el-tabs v-model="editSection"><el-tab-pane label="基本信息" name="basic">
@@ -154,7 +154,7 @@
           <image-upload v-model="form.goodsImages" />
         </el-form-item>
         <el-form-item label="商品简介" prop="description">
-          <el-input v-model="form.description" type="textarea" placeholder="请输入内容" />
+          <el-input v-model="form.description" type="textarea" :placeholder="isEducationGoods ? '一句话介绍这门课，不重复写时间、地点和人数' : '请输入内容'" />
         </el-form-item>
         <el-form-item label="商品标签" prop="tags">
           <el-input v-model="form.tags" type="textarea" placeholder="请输入内容" />
@@ -355,12 +355,14 @@
         <el-form-item label="奖励金币" prop="awardGolden">
           <el-input v-model="form.awardGolden" placeholder="请输入奖励金币" />
         </el-form-item>
-        <el-form-item label="商品内容">
+        <el-alert v-if="isEducationGoods && educationCopyConflicts.length" title="课程文案有重复，请先核对" :description="educationCopyNotice" type="warning" :closable="false" show-icon style="margin-bottom: 16px" />
+        <el-form-item :label="isEducationGoods ? '补充介绍' : '商品内容'">
+          <div v-if="isEducationGoods" class="el-form-item__tip">时间、地点、人数填在「价格与报名」；已有课程栏目的内容不用在这里再写。</div>
           <editor v-model="form.content" :min-height="192" />
         </el-form-item>
         <!-- 商品特色 -->
         <!-- 商品特色 -->
-        <el-form-item label="商品特色" v-if="showFeatureSection">
+        <el-form-item :label="isEducationGoods ? '课程栏目' : '商品特色'" v-if="showFeatureSection">
           <div v-if="featureTabs.length === 0" style="margin-bottom: 15px;">
             <el-button size="small" @click="showAddFeatureDialog = true" icon="el-icon-plus">
               添加第一个商品特色
@@ -615,6 +617,7 @@
 import { exportQuery } from '@/utils/guanjia.mjs'
 import { listApp_goods, getApp_goods, delApp_goods, addApp_goods, updateApp_goods, changeGoodsPublication } from "@/api/system/app_goods";
 import ListingPreview from '@/components/ListingPreview'
+import { educationCopyIssues } from '@/utils/education-copy.mjs'
 import { publicationIssues, publicationLabel, treeLabel, isNewPublication } from '@/utils/listing-operations.mjs'
 import '@/assets/styles/listing-operations.css'
 import Treeselect from "@riophae/vue-treeselect";
@@ -797,9 +800,28 @@ export default {
       this.skuList.forEach((sku, index) => rows.push({ label: `规格 ${index + 1}`, value: `${sku.skuName || '未命名'} · ¥${sku.price} · 库存 ${sku.stock} · ${String(sku.status) === '1' ? '启用' : '停用'}` }))
       return rows
     },
+    courseSections() {
+      return Array.isArray(this.form.features)
+        ? this.form.features.map(f => ({ id: f.sectionId, label: f.sectionName, content: f.content }))
+        : Object.keys(this.form.features || {}).map(id => ({
+          id, label: (this.featureTabs.find(tab => tab.key === id) || {}).label || this.getFeatureLabel(id), content: this.form.features[id]
+        }))
+    },
     previewSections() {
-      const features = Array.isArray(this.form.features) ? this.form.features.map(f => ({ label: f.sectionName, content: f.content })) : Object.keys(this.form.features || {}).map(key => ({ label: this.getFeatureLabel(key), content: this.form.features[key] }))
-      return [{ label: '商品内容', content: this.form.content }, ...features]
+      const main = { label: this.isEducationGoods ? '补充介绍' : '商品内容', content: this.form.content }
+      const sections = [main, ...this.courseSections]
+      return this.isEducationGoods ? sections.filter(section => section.content && !/^<p>(?:<br\s*\/?>)?<\/p>$/.test(section.content.trim())) : sections
+    },
+    educationCopyConflicts() {
+      return educationCopyIssues(this.form, this.courseSections)
+    },
+    educationCopyNotice() {
+      const groups = new Map()
+      this.educationCopyConflicts.forEach(({ source, field }) => {
+        if (!groups.has(source)) groups.set(source, new Set())
+        groups.get(source).add(field)
+      })
+      return Array.from(groups, ([source, fields]) => `${source}：${Array.from(fields).join('、')}`).join('；')
     },
     isEducationGoods() {
       return this.form.goodsType === 'education';
@@ -894,6 +916,13 @@ export default {
       this.previewConfirmable = false
       this.previewVisible = true
     },
+    ensureEducationCopy() {
+      if (!this.educationCopyConflicts.length) return true
+      this.previewVisible = false
+      this.editSection = 'content'
+      this.$message.warning('请先整理重复的课程文案')
+      return false
+    },
     preparePreview() {
       this.$refs.form.validate((valid, fields) => {
         if (!valid) {
@@ -902,6 +931,7 @@ export default {
           this.editSection = pricing.includes(field) ? 'pricing' : 'basic'
           return
         }
+        if (!this.ensureEducationCopy()) return
         if (isNewPublication(this.initialPublicationStatus, this.form.status)) {
           const issues = publicationIssues(this.form, 'goods', this.skuList)
           if (issues.length) { this.$message.warning(issues.join('；')); return }
@@ -1646,7 +1676,7 @@ export default {
     },
     /** 提交按钮 */
     commitForm() {
-      if (this.saving) return;
+      if (this.saving || !this.ensureEducationCopy()) return;
       this.$refs["form"].validate(valid => {
         if (valid) {
           // 整合所有数据（商品信息、SKU列表、商品特色）
