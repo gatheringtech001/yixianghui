@@ -9,7 +9,8 @@ import { prepareImageIndex } from './image-index.mjs';
 import { currentImageIndex } from './image-index.mjs';
 import { FeishuSource } from './service.mjs';
 import { LunaImagePolicyBlocked, LunaReranker } from './luna.mjs';
-import { prepareVideoIndex, currentVideoIndex } from './video-index.mjs';
+import { prepareVideoIndex, currentVideoIndex, releaseVideoSource, videoSourceIdentity } from './video-index.mjs';
+import { mediaDescriptor } from './preview.mjs';
 
 export function mediaPoints(record, createdAt) {
   if (!record || !/^[A-Za-z0-9:_-]{1,250}$/.test(record.id) || typeof record.text !== "string"
@@ -29,7 +30,62 @@ export function mediaPoints(record, createdAt) {
   }));
 }
 
-export async function syncMedia({ snapshot, store, models, manifestFile, visualTagsDirectory,
+// The authoritative publisher keeps every segment for the same source
+// together. A single valid segment does not authorize releasing the source.
+export async function releasePublishedVideoSources({ snapshot, manifest, indexed, store, releaseSource = releaseVideoSource }) {
+  const grouped = new Map(), expected = new Map(), readback = new Map();
+  for (const record of snapshot.records.filter(row => row.media.kind === 'video')) {
+    const points = mediaPoints(record, snapshot.createdAt);
+    if (!points.length) throw new Error('Empty video point set');
+    const key = videoSourceIdentity(points[0].payload);
+    const group = grouped.get(key) ?? { key, payload: points[0].payload, ids: [], ready: true };
+    grouped.set(key, group);
+    const entry = manifest.records[record.id];
+    if (manifest.failures[record.id] || entry?.sourceHash !== contentHash(JSON.stringify(record))
+        || entry.pointIds?.length !== points.length || points.some(point => !entry.pointIds.includes(point.id))) {
+      group.ready = false;
+      continue;
+    }
+    for (const point of points) {
+      const prepared = currentVideoIndex(indexed.get(point.id)?.payload ?? {});
+      if (!prepared) group.ready = false;
+      group.ids.push(point.id);
+      expected.set(point.id, { sourceId: point.payload.source_id, url: point.payload.source_url, revision: prepared?.sourceRevision });
+    }
+  }
+  const ids = [...grouped.values()].filter(group => group.ready).flatMap(group => group.ids);
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    const batch = new Set(ids.slice(offset, offset + 100));
+    const result = await store.api(`/collections/${encodeURIComponent(store.config.collection)}/points`, {
+      method: 'POST', body: JSON.stringify({ ids: [...batch], with_payload: true, with_vector: false }),
+    });
+    if (!Array.isArray(result.result)) throw new Error('Invalid video publication readback');
+    for (const { id, payload } of result.result) {
+      if (!batch.has(id) || readback.has(id)) throw new Error('Unexpected video publication readback');
+      readback.set(id, payload);
+    }
+  }
+  const stats = { checkedSources: grouped.size, verifiedSources: 0, removedFiles: 0, freedBytes: 0, retainedSources: 0, errors: 0 };
+  for (const { key, payload, ready, ids } of grouped.values()) {
+    if (!ready || !ids.length || ids.some(id => {
+      const saved = readback.get(id), want = expected.get(id);
+      return saved?.source_type !== 'yuque_media' || saved.source_id !== want.sourceId
+        || saved.source_url !== want.url || !mediaDescriptor({ media: saved.media, sourceUrl: saved.source_url })
+        || videoSourceIdentity(saved) !== key || currentVideoIndex(saved)?.sourceRevision !== want.revision;
+    })) {
+      stats.retainedSources++;
+      continue;
+    }
+    stats.verifiedSources++;
+    try {
+      const bytes = await releaseSource(payload);
+      if (bytes !== null) { stats.removedFiles++; stats.freedBytes += bytes; }
+    } catch { stats.errors++; }
+  }
+  return stats;
+}
+
+export async function syncMedia({ snapshot, store, models, manifestFile, visualTagsDirectory, releaseVideoCache,
   videoIndexer = point => prepareVideoIndex(point, {
     source: new FeishuSource({ appId: process.env.FEISHU_APP_ID, appSecret: process.env.FEISHU_APP_SECRET }),
     labeler: new LunaReranker({ url: process.env.LUNA_RERANK_URL, apiKey: process.env.LUNA_RERANK_KEY, model: process.env.LUNA_RERANK_MODEL }),
@@ -235,6 +291,17 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   }
   manifest.createdAt = snapshot.createdAt;
   await save();
+  let videoCacheCleanup;
+  if (releaseVideoCache && snapshot.releaseVerifiedVideoSources === true && !snapshot.replacement
+      && snapshot.records.some(row => row.media.kind === 'video')) {
+    try {
+      videoCacheCleanup = await releasePublishedVideoSources({ snapshot, manifest, indexed: videoPoints,
+        store, releaseSource: releaseVideoCache });
+    } catch {
+      // Cache housekeeping must not turn a verified media publication into a failure.
+      videoCacheCleanup = { errors: 1 };
+    }
+  }
   const policyBits = Buffer.alloc(Math.ceil((snapshot.replacementRecords?.length ?? 0) / 8));
   if (snapshot.replacement && policyExcluded.size) snapshot.replacementRecords.forEach(({ id }, i) => {
     if (policyExcluded.has(`media:${id}`)) policyBits[i >> 3] |= 1 << (i % 8);
@@ -244,6 +311,7 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
     failures: (snapshot.failures?.length ?? 0) + ingestionFailures.size, failedRecords: [...ingestionFailures.keys()],
     failureDetails: [...ingestionFailures].slice(0, 5).map(([id, error]) => ({ id, error })), retiredSourceIds,
     policyBlocked: policyExcluded.size,
+    ...(videoCacheCleanup ? { videoCacheCleanup } : {}),
     ...(snapshot.replacement && policyExcluded.size ? { policyBits: policyBits.toString('base64') } : {}) };
 }
 
@@ -255,7 +323,7 @@ export function assertMediaIngestionComplete(result) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const bytes = await fs.readFile(process.argv[2], "utf8");
   const snapshot = JSON.parse(bytes);
-  const result = await syncMedia({ snapshot,
+  const result = await syncMedia({ snapshot, releaseVideoCache: releaseVideoSource,
     manifestFile: "/var/lib/yixianghui-knowledge/media-manifest.json",
     store: new QdrantStore({ url: process.env.QDRANT_URL, apiKey: process.env.QDRANT_API_KEY,
       collection: process.env.QDRANT_COLLECTION, dimensions: Number(process.env.EMBEDDING_DIMENSIONS) }),

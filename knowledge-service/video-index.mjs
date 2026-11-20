@@ -11,7 +11,7 @@ import { visualEvidence } from './visual-tags.mjs';
 
 const exec = promisify(execFile);
 const textKinds = ['clean', 'natural', 'edited', 'uncertain'];
-const sourceIdentity = payload => contentHash(JSON.stringify([payload.media.fileToken, payload.media.sha256, payload.source_updated_at]));
+export const videoSourceIdentity = payload => contentHash(JSON.stringify([payload.media.fileToken, payload.media.sha256, payload.source_updated_at]));
 const baseContent = payload => payload.visual_tagging?.baseContent ?? payload.media?.videoIndex?.baseContent ?? payload.content;
 export const videoRevision = payload => contentHash(JSON.stringify([payload.media?.fileToken, payload.media?.sha256,
   payload.source_updated_at, payload.media?.startSeconds, payload.media?.endSeconds, baseContent(payload)]));
@@ -49,7 +49,7 @@ export function currentVideoIndex(payload) {
 export async function videoSourceFile(payload, { source, directory, open = openFeishuMedia }) {
   const descriptor = mediaDescriptor({ media: payload.media, sourceUrl: payload.source_url });
   if (!descriptor) throw new Error('Video source cannot be indexed');
-  const identity = sourceIdentity(payload);
+  const identity = videoSourceIdentity(payload);
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
   const file = join(directory, identity + '.video');
   const hashFile = async () => {
@@ -82,7 +82,16 @@ export async function videoSourceFile(payload, { source, directory, open = openF
 }
 
 export async function releaseVideoSource(payload, directory = '/var/lib/yixianghui-knowledge/video-index') {
-  await fs.rm(join(directory, 'sources', sourceIdentity(payload) + '.video'), { force: true });
+  const file = join(directory, 'sources', videoSourceIdentity(payload) + '.video');
+  try {
+    const info = await fs.lstat(file);
+    if (!info.isFile() || info.nlink !== 1) return null;
+    await fs.unlink(file);
+    return info.blocks * 512;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
 }
 
 export async function extractVideoFrames(payload, options) {

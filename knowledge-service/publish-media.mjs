@@ -244,6 +244,9 @@ export async function publishMedia(file, publish = publishSnapshot) {
   let failures = 0;
   for (let index = 0; index < batches.length; index++) {
     const receipt = await publish({ ...snapshot, replacement: false, records: batches[index], partial: true,
+      // These batches were grouped from a complete replacement snapshot, not
+      // an ad-hoc partial publication that might omit sibling segments.
+      releaseVerifiedVideoSources: snapshot.replacement === true && batches[index].some(row => row.media?.kind === 'video'),
       refreshText: index === 0 });
     failures += receipt?.failures ?? 0;
   }

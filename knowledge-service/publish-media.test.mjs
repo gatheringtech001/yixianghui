@@ -72,6 +72,24 @@ test('cold work is bounded but warm records are not needlessly split into many A
   assert.deepEqual(batches.flat(), videos);
 });
 
+test('only complete authoritative video batches enable cache release', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'video-publication-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'snapshot.json');
+  const records = [0, 1].map(startSeconds => ({ id: 'video:' + startSeconds,
+    media: { kind: 'video', fileToken: 'same-file', startSeconds, endSeconds: startSeconds + 1 } }));
+  for (const replacement of [true, false]) {
+    await fs.writeFile(file, JSON.stringify({ version: 1, replacement, records, partial: !replacement }));
+    const calls = [];
+    await publishMedia(file, async value => { calls.push(value); return { replacement: value.replacement, failures: 0 }; });
+    const batches = calls.filter(value => !value.replacement);
+    assert.equal(batches.length, 1);
+    assert.deepEqual(batches[0].records, records);
+    assert.equal(batches[0].releaseVerifiedVideoSources, replacement);
+    assert.ok(calls.filter(value => value.replacement).every(value => !value.releaseVerifiedVideoSources));
+  }
+});
+
 test('ARM success must carry this exact batch hash, not the preceding command receipt', async () => {
   const snapshot = { version: 1, records: [] };
   const hash = crypto.createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');

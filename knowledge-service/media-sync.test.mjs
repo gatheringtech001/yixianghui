@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { assertMediaIngestionComplete, mediaPoints, syncMedia } from "./media-sync.mjs";
+import { assertMediaIngestionComplete, mediaPoints, releasePublishedVideoSources, syncMedia } from "./media-sync.mjs";
 import { contentHash } from './lib.mjs';
 import { visualEvidence } from './visual-tags.mjs';
 import { imageRevision } from './image-index.mjs';
 import { LunaImagePolicyBlocked } from './luna.mjs';
+import { releaseVideoSource, videoRevision, videoSourceIdentity } from './video-index.mjs';
 const imageIndexer = async point => ({ ...point, payload: { ...point.payload, media: { ...point.payload.media,
   imageIndex: { version: 1, sourceRevision: imageRevision(point.payload), contentHash: 'a'.repeat(64),
     description: '餐桌和窗户', text: 'clean', face: false },
@@ -16,6 +17,55 @@ const imageIndexer = async point => ({ ...point, payload: { ...point.payload, me
 const record = { id: "base:image:hash", title: "基地餐厅", text: "画面中有餐桌和窗户。",
   sourceUrl: "https://vcnnjnb870d6.feishu.cn/docx/doc1", sourceUpdatedAt: "2026-09-05",
   media: { kind: "image", fileToken: "image-token" } };
+
+test('cache release keeps a whole source when any sibling point is missing or stale', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'video-cache-release-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const sources = path.join(directory, 'sources');
+  await fs.mkdir(sources);
+  const make = (token, segment) => ({
+    ...record, id: `${token}:video:${segment}`, sourceUrl: `https://vcnnjnb870d6.feishu.cn/file/${token}`,
+    media: { kind: 'video', fileToken: token, startSeconds: segment, endSeconds: segment + 1 },
+  });
+  const a = 'A'.repeat(22), b = 'B'.repeat(22);
+  const snapshot = { createdAt: '2026-09-05T00:00:00Z', records: [make(a, 0), make(a, 1), make(b, 0)] };
+  const manifest = { records: {}, failures: {} };
+  const indexed = new Map(), files = new Map(), published = new Map();
+  for (const row of snapshot.records) {
+    const points = mediaPoints(row, snapshot.createdAt);
+    manifest.records[row.id] = { sourceHash: contentHash(JSON.stringify(row)), pointIds: points.map(point => point.id) };
+    for (const point of points) {
+      const { payload } = point;
+      payload.media = { ...payload.media, videoIndex: { version: 1, sourceRevision: videoRevision(payload),
+        description: '有字幕', text: 'edited', face: false, evidenceSource: 'existing-edited-observations' } };
+      indexed.set(point.id, point);
+      if (row !== snapshot.records[1]) published.set(point.id, point);
+      const file = path.join(sources, videoSourceIdentity(payload) + '.video');
+      files.set(row.media.fileToken, file);
+      await fs.writeFile(file, 'fixture');
+    }
+  }
+  const resultFile = path.join(directory, 'result.json');
+  await fs.writeFile(resultFile, '{}');
+  const options = { snapshot, manifest, indexed, releaseSource: payload => releaseVideoSource(payload, directory),
+    store: { config: { collection: 'fixture' },
+      async api(route, request) {
+        assert.equal(route, '/collections/fixture/points');
+        return { result: JSON.parse(request.body).ids.map(id => published.get(id)).filter(Boolean) };
+      } } };
+  const first = await releasePublishedVideoSources(options);
+  assert.equal(first.removedFiles, 1);
+  assert.equal(first.retainedSources, 1);
+  await fs.access(files.get(a));
+  await assert.rejects(fs.access(files.get(b)), { code: 'ENOENT' });
+  const sibling = indexed.get(manifest.records[snapshot.records[1].id].pointIds[0]);
+  published.set(sibling.id, { ...sibling, payload: { ...sibling.payload, source_updated_at: 'old-revision' } });
+  assert.equal((await releasePublishedVideoSources(options)).removedFiles, 0);
+  published.set(sibling.id, sibling);
+  assert.equal((await releasePublishedVideoSources(options)).removedFiles, 1);
+  assert.equal(await fs.readFile(resultFile, 'utf8'), '{}');
+  assert.equal((await releasePublishedVideoSources(options)).removedFiles, 0);
+});
 
 test('ingestion failure prevents vectors and manifest from being published', async context => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'image-ingestion-fail-'));
