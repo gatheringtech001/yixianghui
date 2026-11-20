@@ -45,7 +45,13 @@ test('post-retirement text refresh neither overwrites nor republishes media snap
   await refreshDocuments([{ token: 'new', title: 'current' }], async value => {
     published = value; return { textReconciliationComplete: true };
   });
-  assert.deepEqual(published, snapshot);
+  const { requestId, ...intent } = published;
+  assert.deepEqual(intent, snapshot);
+  assert.match(requestId, /^[a-f0-9-]{36}$/);
+  await refreshDocuments([{ token: 'new', title: 'current' }], async value => {
+    assert.notEqual(value.requestId, requestId);
+    return { textReconciliationComplete: true };
+  });
   await assert.rejects(refreshDocuments([], () => assert.fail()), /Invalid/);
   await assert.rejects(refreshDocuments([{ token: 'new', title: 'current' }], async () => ({})), /Missing/);
 });
@@ -113,6 +119,27 @@ test('transient status GET failures poll the accepted job instead of resubmittin
       output: puts ? JSON.stringify({ publicationHash: hash }) : '' } } });
   } });
   assert.equal(puts, 1); assert.equal(polls, 3);
+});
+
+test('ambiguous transient PUT failure reads back the new hash without replaying the write', async () => {
+  const snapshot = { version: 1, records: [] };
+  const publicationHash = crypto.createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+  const old = new Date(Date.now() - 1000).toISOString();
+  const current = new Date().toISOString();
+  for (const accepted of [true, false]) {
+    let puts = 0, polls = 0, initial = 0;
+    const operation = publishSnapshot(snapshot, { wait: async () => {}, attempts: 8, command: args => {
+      if (args.includes('put')) { puts++; throw new Error('ARM transport failed: URLError'); }
+      if (!puts && ++initial === 1) throw new Error('ARM transport failed: TimeoutError');
+      const startTime = puts && ++polls >= 2 && accepted ? current : old;
+      return JSON.stringify({ properties: { instanceView: { executionState: 'Succeeded', exitCode: 0, startTime,
+        output: JSON.stringify({ publicationHash }) } } });
+    } });
+    if (accepted) assert.equal((await operation).publicationHash, publicationHash);
+    else await assert.rejects(operation, /URLError/);
+    assert.equal(puts, 1);
+    assert.equal(polls, accepted ? 2 : 6);
+  }
 });
 
 test('full multi-batch publication finalizes only after every batch succeeds', async t => {

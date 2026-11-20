@@ -12,6 +12,7 @@ const MAX_COLD_WORK = 128;
 const sourceHash = record => crypto.createHash('sha256').update(JSON.stringify(record)).digest('hex');
 const safeDetail = value => String(value || '').replace(/https?:\/\/\S+/g, '[url]')
   .replace(/(?:Bearer\s+|(?:api[-_]?key|token|secret|password)[=:]\s*)[^\s,;]+/gi, '[redacted]').slice(-1800);
+const transientArm = error => /URLError|TimeoutError|ConnectionResetError|RemoteDisconnected|ETIMEDOUT|HTTP (?:408|429|500|502|503|504)\b/i.test(error?.message || '');
 
 export function publicationResult(view, hash) {
   for (const line of String(view?.output || '').trim().split('\n').reverse()) {
@@ -166,16 +167,31 @@ node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui
   const body = { location: "eastasia", properties: { source: { script },
     protectedParameters: parts.map((value, index) => ({ name: `MEDIA_PART_${index}`, value })),
     timeoutInSeconds: 1800, asyncExecution: false } };
-  const previous = JSON.parse(command(['rest', '--method', 'get', '--url', COMMAND_URL + '&$expand=instanceView', '-o', 'json']));
-  if (['Running', 'Pending'].includes(previous.properties?.instanceView?.executionState)) throw new Error('Remote media publication is already running; refusing to replace its command');
+  const statusArgs = ['rest', '--method', 'get', '--url', COMMAND_URL + '&$expand=instanceView', '-o', 'json'];
+  let previous;
+  for (let tries = 0; !previous; tries++) {
+    try { previous = JSON.parse(command(statusArgs)); }
+    catch (error) {
+      if (tries >= 2 || !transientArm(error)) throw error;
+      await wait(2000 * (tries + 1));
+    }
+  }
+  const previousView = previous.properties?.instanceView;
+  if (['Running', 'Pending'].includes(previousView?.executionState)) throw new Error('Remote media publication is already running; refusing to replace its command');
   const submittedAt = Date.now() - 2000;
-  command(["rest", "--method", "put", "--url", COMMAND_URL, "--body", "@/dev/stdin", "-o", "none"], JSON.stringify(body));
+  let submitError;
+  try { command(["rest", "--method", "put", "--url", COMMAND_URL, "--body", "@/dev/stdin", "-o", "none"], JSON.stringify(body)); }
+  catch (error) {
+    if (!transientArm(error)) throw error;
+    submitError = error;
+    console.log(JSON.stringify({ mediaPublish: 'submit_ack_uncertain' }));
+  }
   let pollErrors = 0;
   for (let attempt = 0; attempt < attempts; attempt++) {
     await wait(20_000);
     let result;
     try {
-      result = JSON.parse(command(["rest", "--method", "get", "--url", COMMAND_URL + "&$expand=instanceView", "-o", "json"]));
+      result = JSON.parse(command(statusArgs));
       pollErrors = 0;
     } catch (error) {
       if (++pollErrors >= 3) throw error;
@@ -183,7 +199,11 @@ node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui
       continue; // A transient ARM read failure must not discard a running batch.
     }
     const view = result.properties.instanceView;
-    const receipt = publicationResult(view, hash);
+    // A timed-out PUT may already have reached Azure. Poll this exact command
+    // instead of replaying the write or accepting its preceding receipt.
+    const sameStart = submitError && (!view?.startTime || view.startTime === previousView?.startTime);
+    const receipt = sameStart ? null : publicationResult(view, hash);
+    if (sameStart && attempt >= 5 && !['Running', 'Pending'].includes(view?.executionState)) throw submitError;
     if (view?.executionState === "Succeeded" && view.exitCode === 0) {
       if (!receipt || (view.startTime && Date.parse(view.startTime) < submittedAt)) continue;
       console.log(JSON.stringify({ published: !snapshot.planRecords, planned: !!snapshot.planRecords, records: snapshot.records.length, ...receipt }));
@@ -195,7 +215,7 @@ node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui
       console.log(JSON.stringify({ mediaPublish: 'batch_incomplete', failures: receipt.failures }));
       return receipt; // Only a current, hash-bound ingestion result can permit the next batch.
     }
-    if (["Failed", "Canceled", "TimedOut"].includes(view?.executionState)
+    if (!sameStart && ["Failed", "Canceled", "TimedOut"].includes(view?.executionState)
         && (receipt || Date.parse(view.startTime) >= submittedAt)) throw new Error(`Media publish failed: ${view.executionState}; exit=${view.exitCode}; ` + safeDetail(view.error || view.executionMessage) + '; ' + safeDetail(view.output));
     if (attempt % 3 === 0) console.log(JSON.stringify({ mediaPublish: "running" }));
   }
@@ -262,7 +282,10 @@ export async function refreshDocuments(documents, publish = publishSnapshot) {
   }
   // Bind the ARM receipt to these exact expected identities. The caller must
   // additionally read back the public directory before accepting completion.
-  const result = await publish({ version: 1, records: [], textOnly: true,
+  // There can be two refreshes with identical expected document tokens: one
+  // before archiving and one after. ARM treats an identical RunCommand PUT as
+  // unchanged. Bind each refresh to a new command, never accept the last one.
+  const result = await publish({ version: 1, records: [], textOnly: true, requestId: crypto.randomUUID(),
     expectedDocuments: documents.map(row => ({ token: row.token, title: row.title })) });
   if (result?.textReconciliationComplete !== true) throw new Error('Missing text reconciliation receipt');
   return result;
