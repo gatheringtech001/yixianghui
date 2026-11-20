@@ -16,7 +16,13 @@ export function mediaPoints(record, createdAt) {
   if (!record || !/^[A-Za-z0-9:_-]{1,250}$/.test(record.id) || typeof record.text !== "string"
       || !["image", "video", "pdf"].includes(record.media?.kind)) throw new Error("Invalid media record");
   const source = new URL(record.sourceUrl);
-  if (source.protocol !== "https:" || source.hostname !== "vcnnjnb870d6.feishu.cn") throw new Error("Invalid media source");
+  if (record.media.sourceMode === 'yuque_article') {
+    if (record.media.kind !== 'video' || !['https://www.yuque.com', 'https://yuque.com'].includes(source.origin)
+      || source.username || source.password || source.search || source.hash
+      || !/^\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/?$/.test(source.pathname)
+      || record.yuqueUrl !== record.sourceUrl || 'fileToken' in record.media || 'url' in record.media
+      || !/^[a-f0-9]{64}$/.test(record.media.sha256 ?? '')) throw new Error('Invalid Yuque video article reference');
+  } else if (source.protocol !== "https:" || source.hostname !== "vcnnjnb870d6.feishu.cn") throw new Error("Invalid media source");
   if (record.media.kind === "video" && (!Number.isFinite(record.media.startSeconds)
       || !Number.isFinite(record.media.endSeconds) || record.media.startSeconds < 0
       || record.media.endSeconds <= record.media.startSeconds)) throw new Error("Invalid video time range");
@@ -34,7 +40,7 @@ export function mediaPoints(record, createdAt) {
 // together. A single valid segment does not authorize releasing the source.
 export async function releasePublishedVideoSources({ snapshot, manifest, indexed, store, releaseSource = releaseVideoSource }) {
   const grouped = new Map(), expected = new Map(), readback = new Map();
-  for (const record of snapshot.records.filter(row => row.media.kind === 'video')) {
+  for (const record of snapshot.records.filter(row => row.media.kind === 'video' && row.media.sourceMode !== 'yuque_article')) {
     const points = mediaPoints(record, snapshot.createdAt);
     if (!points.length) throw new Error('Empty video point set');
     const key = videoSourceIdentity(points[0].payload);
@@ -131,7 +137,7 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
     ingestionFailures.set(recordId, error instanceof Error ? error.message : String(error));
   };
   const videoPoints = new Map();
-  for (const point of allPoints.filter(p => p.payload.media.kind === 'video')) {
+  for (const point of allPoints.filter(p => p.payload.media.kind === 'video' && p.payload.media.sourceMode !== 'yuque_article')) {
     try {
       if (typeof videoIndexer !== 'function') throw new Error('Video ingestion indexer is required');
       const labels = await readVisualTagRecord(point.id, visualTagsDirectory);
@@ -171,7 +177,7 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
           point.text = point.payload.media.imageIndex.description;
           point.payload = applyMediaUsagePolicy(point.payload);
         }
-        if (point.payload.media.kind === 'video') {
+        if (point.payload.media.kind === 'video' && point.payload.media.sourceMode !== 'yuque_article') {
           const review = point.payload.media.usageReview;
           const indexed = videoPoints.get(point.id);
           if (!indexed) throw new Error('Video ingestion index is unavailable');

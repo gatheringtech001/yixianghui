@@ -161,11 +161,12 @@ curl --fail-with-body --max-time 80 \
 
 ## 图片、视频与 PDF 来源
 
-多媒体索引使用可观察画面描述、OCR 和视频自动转写形成文字向量；不是图像相似度向量。原件仍保存在飞书/MACE，查询使用原有 `/search` 与 `/ask`。
+多媒体索引使用可观察画面描述、OCR 和视频自动转写形成文字向量；不是图像相似度向量。原件保留在各自的数据源，查询使用原有 `/search` 与 `/ask`。
 
 - `/search` 的 `results[].media`、`/ask` 的 `sources[].media` 包含媒体元数据。
 - `media.kind` 为 `image`、`video` 或 `pdf`；`fileToken` 是飞书文件标识，不是访问密钥。
+- 语雀原文视频不上传到飞书。`media.sourceMode` 为 `yuque_article` 时，没有 `fileToken` 或视频文件直链；返回的来源地址是语雀原文，可检索、回原文查看，不支持库内预览或混剪。
 - 视频返回 `startSeconds`、`endSeconds`；当前每 10 秒取关键帧并补片尾，按 30 秒区间索引，可能遗漏短暂画面。自动语音转写可能有识别误差。
 - PDF 返回 `page`。目录素材保留 `folderPath`，不通过相似文件名推断其属于某个基地。
-- `media.url` 是原媒体或飞书文件链接，源站权限与有效期仍适用；`sourceUrl`/`url` 保留可回查的飞书来源。
+- 若提供 `media.url`，它是原媒体或飞书文件链接，源站权限与有效期仍适用；`sourceUrl`/`url` 保留可回查的来源。
 - 首轮回填或源站失败时，已完成的记录可用，但不能据此认为媒体全量已经完成；以同步任务覆盖报告和失败清单为准。

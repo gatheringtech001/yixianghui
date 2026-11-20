@@ -9,6 +9,8 @@ import { visualEvidence } from './visual-tags.mjs';
 import { imageRevision } from './image-index.mjs';
 import { LunaImagePolicyBlocked } from './luna.mjs';
 import { releaseVideoSource, videoRevision, videoSourceIdentity } from './video-index.mjs';
+import { mediaDescriptor } from './preview.mjs';
+import { backfillVideos } from './backfill-video-index.mjs';
 const imageIndexer = async point => ({ ...point, payload: { ...point.payload, media: { ...point.payload.media,
   imageIndex: { version: 1, sourceRevision: imageRevision(point.payload), contentHash: 'a'.repeat(64),
     description: '餐桌和窗户', text: 'clean', face: false },
@@ -17,6 +19,36 @@ const imageIndexer = async point => ({ ...point, payload: { ...point.payload, me
 const record = { id: "base:image:hash", title: "基地餐厅", text: "画面中有餐桌和窗户。",
   sourceUrl: "https://vcnnjnb870d6.feishu.cn/docx/doc1", sourceUpdatedAt: "2026-09-05",
   media: { kind: "image", fileToken: "image-token" } };
+
+test('Yuque video references publish transcript and frames as searchable evidence without a binary source', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'video-reference-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const url = 'https://www.yuque.com/a/b/c';
+  const video = { ...record, id: 'base:video:hash:0', text: '语音转写: 餐厅在二楼\n画面: 餐桌和窗户',
+    sourceUrl: url, yuqueUrl: url, media: { kind: 'video', sourceMode: 'yuque_article', sha256: 'a'.repeat(64),
+      startSeconds: 0, endSeconds: 30 } };
+  const snapshot = { version: 1, createdAt: '2026-11-20T00:00:00Z', records: [video], partial: true,
+    releaseVerifiedVideoSources: true };
+  const stored = [];
+  const result = await syncMedia({ snapshot, manifestFile: path.join(directory, 'manifest.json'), visualTagsDirectory: directory,
+    videoIndexer: () => assert.fail('must not fetch or re-index a binary'),
+    releaseVideoCache: () => assert.fail('must not release a nonexistent binary'),
+    store: { async ensureCollection() {}, async upsert(rows) { stored.push(...rows); }, async deleteIds(ids) { assert.deepEqual(ids, []); } },
+    models: { async embed(texts) { assert.match(texts.join(' '), /餐厅在二楼.*餐桌和窗户/s); return texts.map(() => [0.1]); } },
+  });
+  assert.equal(result.failures, 0);
+  assert.equal(stored.length, 1);
+  const { payload } = stored[0];
+  assert.equal(payload.source_url, url);
+  assert.equal(payload.media.usage.usable, false);
+  assert.equal(payload.media.startSeconds, 0);
+  assert.equal(payload.media.endSeconds, 30);
+  assert.equal(mediaDescriptor({ media: payload.media, sourceUrl: payload.source_url }), null);
+  assert.equal((await backfillVideos({ points: stored })).pending, 0);
+  assert.throws(() => mediaPoints({ ...video, sourceUrl: url + '?signature=discard' }, snapshot.createdAt), /Invalid Yuque/);
+  assert.throws(() => mediaPoints({ ...video, media: { ...video.media, fileToken: 'invalid' } }, snapshot.createdAt), /Invalid Yuque/);
+  assert.throws(() => mediaPoints({ ...video, media: { ...video.media, kind: 'image' } }, snapshot.createdAt), /Invalid Yuque/);
+});
 
 test('cache release keeps a whole source when any sibling point is missing or stale', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'video-cache-release-'));

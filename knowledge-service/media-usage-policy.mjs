@@ -22,6 +22,11 @@ export async function readUsageReview(point, directory = '/var/lib/yixianghui-kn
 }
 
 export function mediaUsagePolicy(payload = {}, review = payload.media?.usageReview) {
+  if (payload.media?.kind === 'video' && payload.media.sourceMode === 'yuque_article') {
+    return { version: 2, exclusive: true, hasVisibleText: null, hasPostproductionText: null, usable: false,
+      reason: '仅索引语雀原文视频，不作为可剪辑素材', textReason: '仅供检索和原文回看',
+      evidenceSource: 'yuque-article-reference', coverage: payload.media.sampling || 'source observation only' };
+  }
   const content = payload.visual_tagging?.baseContent ?? payload.content ?? '';
   const evidence = visualEvidence(content);
   const textLines = String(content).split('\n').filter(line => /^(?:图片文字|文字|画面文字|可见文字|文字识别|OCR)[:：]/i.test(line))
