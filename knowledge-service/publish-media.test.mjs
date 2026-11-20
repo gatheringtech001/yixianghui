@@ -4,7 +4,30 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { publishMedia, publicationBatches, publishSnapshot, refreshDocuments } from './publish-media.mjs';
+import { publishMedia, publicationBatches, publishSnapshot, refreshDocuments, retireDocumentMedia } from './publish-media.mjs';
+
+test('deleted-document media retirement uses an isolated scope and never replaces or republishes the media generation', async () => {
+  let script, snapshot;
+  const result = await retireDocumentMedia(['removed-article'], async value => {
+    snapshot = value;
+    const publicationHash = crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    return publishSnapshot(value, { wait: async () => {}, command: (args, input) => {
+      if (args.includes('put')) { script = JSON.parse(input).properties.source.script; return ''; }
+      return JSON.stringify({ properties: { instanceView: { executionState: 'Succeeded', exitCode: 0,
+        output: script ? JSON.stringify({ documentMediaRetirementComplete: true, checkedPoints: 2, removedRecords: 2, publicationHash }) : '' } } });
+    } });
+  });
+  assert.equal(result.removedRecords, 2);
+  assert.deepEqual(snapshot.records, []);
+  assert.equal(snapshot.partial, true);
+  assert.equal(snapshot.refreshText, false);
+  assert.equal(snapshot.replacement, undefined);
+  assert.match(script, /if \(true\) process\.exit\(0\)/);
+  assert.ok(script.includes("point.payload?.source_id !== points.get(point.id)"));
+  assert.ok(script.includes("slugs.has(slug) && ['image','video'].includes(kind)"));
+  await assert.rejects(retireDocumentMedia(['feishu:foreign'], () => assert.fail()), /Invalid/);
+  await assert.rejects(retireDocumentMedia(['removed-article'], async () => ({ removedRecords: 2 })), /receipt/);
+});
 
 test('post-retirement text refresh neither overwrites nor republishes media snapshot', async () => {
   let script;

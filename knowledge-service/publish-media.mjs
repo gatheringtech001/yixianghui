@@ -67,6 +67,9 @@ function azure(args, input) {
 export async function publishSnapshot(snapshot, { command = azure, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), attempts = 96 } = {}) {
   const raw = Buffer.from(JSON.stringify(snapshot));
   if (snapshot.version !== 1 || !Array.isArray(snapshot.records)) throw new Error("Invalid snapshot");
+  if (snapshot.retireDocumentSlugs && (snapshot.records.length || snapshot.replacement || !snapshot.partial || snapshot.refreshText !== false)) {
+    throw new Error('Document media retirement cannot publish or replace other records');
+  }
   const hash = crypto.createHash("sha256").update(raw).digest("hex");
   const parts = zlib.gzipSync(raw).toString("base64").match(/.{1,40000}/g);
   const script = `set -eu
@@ -78,11 +81,63 @@ const fs=require('fs'),z=require('zlib'),c=require('crypto');
 const packed=Array.from({length:${parts.length}},(_,i)=>process.env['MEDIA_PART_'+i]).join('');
 const bytes=z.gunzipSync(Buffer.from(packed,'base64'));
 if(c.createHash('sha256').update(bytes).digest('hex')!=='${hash}')throw Error('Transport checksum mismatch');
-if (${snapshot.textOnly === true}) process.exit(0);
+if (${snapshot.textOnly === true || !!snapshot.retireDocumentSlugs}) process.exit(0);
 fs.writeFileSync('/var/lib/yixianghui-knowledge/media-snapshot.json.next',bytes,{mode:0o600});
 fs.renameSync('/var/lib/yixianghui-knowledge/media-snapshot.json.next','/var/lib/yixianghui-knowledge/media-snapshot.json');
 DECODE
 cd /opt/yixianghui-knowledge
+if ${snapshot.retireDocumentSlugs ? 'true' : 'false'}; then
+node --env-file=/etc/yixianghui-knowledge.env --input-type=module <<'RETIRE'
+import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { syncMedia } from './media-sync.mjs';
+import { QdrantStore } from './service.mjs';
+const file = '/var/lib/yixianghui-knowledge/media-manifest.json';
+const manifest = JSON.parse(await fs.readFile(file, 'utf8'));
+const snapshot = ${snapshot.retireDocumentSlugs ? JSON.stringify(snapshot) : '{}'};
+const slugs = new Set(snapshot.retireDocumentSlugs);
+const target = sourceId => {
+  const [scope, slug, kind] = sourceId.split(':');
+  return scope === 'media' && slugs.has(slug) && ['image','video'].includes(kind);
+};
+const entries = Object.entries(manifest.records).filter(([id]) => target('media:' + id));
+const store = new QdrantStore({ url: process.env.QDRANT_URL, apiKey: process.env.QDRANT_API_KEY,
+  collection: process.env.QDRANT_COLLECTION, dimensions: Number(process.env.EMBEDDING_DIMENSIONS) });
+const route = '/collections/' + encodeURIComponent(store.config.collection) + '/points';
+const ids = entries.flatMap(([id, row]) => row.pointIds.map(pointId => [pointId, 'media:' + id]));
+const points = new Map(ids);
+if (points.size !== ids.length) throw Error('Retirement contains conflicting point identities');
+const read = async ids => {
+  const response = await store.api(route, { method: 'POST', body: JSON.stringify({ ids, with_payload: true, with_vector: false }) });
+  if (!Array.isArray(response.result)) throw Error('Invalid retirement readback');
+  return response.result;
+};
+const all = [...points.keys()];
+for (let i = 0; i < all.length; i += 100) {
+  for (const point of await read(all.slice(i,i+100))) {
+    if (point.payload?.source_type !== 'yuque_media' || point.payload?.source_id !== points.get(point.id)
+        || !target(point.payload.source_id)) throw Error('Retirement point is not bound to a removed document');
+  }
+}
+const temp = await fs.mkdtemp(join(tmpdir(), 'yxh-retired-'));
+const registry = join(temp, 'retired.json');
+try {
+  await fs.writeFile(registry, JSON.stringify({ version: 1, sourceIds: entries.map(([id]) => 'media:' + id) }), { mode: 0o600 });
+  process.env.KNOWLEDGE_RETIRED_SOURCES_FILE = registry;
+  const result = await syncMedia({ snapshot, store, models: {}, manifestFile: file });
+  if (result.removedRecords !== entries.length || result.replacement || result.failures) throw Error('Incomplete scoped retirement');
+  for (let i = 0; i < all.length; i += 100)
+    if ((await read(all.slice(i,i+100))).length) throw Error('Retired media points still present');
+  console.log(JSON.stringify({ documentMediaRetirementComplete: true, removedRecords: result.removedRecords,
+    checkedPoints: all.length, publicationHash: '${hash}' }));
+} finally {
+  await fs.unlink(registry).catch(e => { if (e.code !== 'ENOENT') throw e; });
+  await fs.rmdir(temp);
+}
+RETIRE
+exit 0
+fi
 if ${snapshot.planRecords ? 'true' : 'false'}; then
 node <<'PLAN'
 const fs=require('fs');
@@ -213,8 +268,23 @@ export async function refreshDocuments(documents, publish = publishSnapshot) {
   return result;
 }
 
+export async function retireDocumentMedia(slugs, publish = publishSnapshot) {
+  if (!Array.isArray(slugs) || !slugs.length || slugs.length > 50 || new Set(slugs).size !== slugs.length
+      || slugs.some(slug => typeof slug !== 'string' || !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(slug))) {
+    throw new Error('Invalid removed Yuque document slugs');
+  }
+  const result = await publish({ version: 1, createdAt: new Date().toISOString(), records: [],
+    partial: true, refreshText: false, retireDocumentSlugs: [...slugs].sort() });
+  if (result?.documentMediaRetirementComplete !== true || !Number.isSafeInteger(result.removedRecords)
+      || !Number.isSafeInteger(result.checkedPoints) || result.removedRecords < 0
+      || result.checkedPoints < result.removedRecords) throw new Error('Missing scoped media retirement receipt');
+  return result;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   console.log(JSON.stringify(process.argv[2] === '--text-only'
     ? await refreshDocuments(JSON.parse(fs.readFileSync(0, 'utf8')))
-    : await publishMedia(process.argv[2])));
+    : process.argv[2] === '--retire-document-media'
+      ? await retireDocumentMedia(JSON.parse(fs.readFileSync(0, 'utf8')))
+      : await publishMedia(process.argv[2])));
 }
