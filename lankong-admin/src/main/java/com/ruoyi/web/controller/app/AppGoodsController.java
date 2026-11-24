@@ -228,14 +228,16 @@ public class AppGoodsController extends BaseController
 
 
 
-    @ApiOperation("手动结束或恢复无截止日课程报名")
+    @ApiOperation("修改课程报名状态")
     @PreAuthorize("@ss.hasPermi('system:app_goods:edit')")
     @Log(title = "课程报名状态", businessType = BusinessType.UPDATE)
     @PutMapping("/{goodsId}/education-signup")
     public AjaxResult changeEducationSignup(@PathVariable("goodsId") Long goodsId, @RequestParam("ended") boolean ended)
     {
-        appGoodsService.changeEducationSignup(goodsId, ended);
-        return success();
+        String phase = appGoodsService.changeEducationSignup(goodsId, ended);
+        if ("closed".equals(phase)) return success("报名状态已改为已结束");
+        if ("not_start".equals(phase)) return success("报名状态已改为未开始");
+        return success("报名状态已改为报名中");
     }
 
 

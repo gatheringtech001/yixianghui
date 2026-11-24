@@ -3,6 +3,16 @@ export function publicationLabel(status) {
   return String(status) === '1' ? '已上架' : '未上架'
 }
 
+const educationSignupLabels = { open: '报名中', not_start: '未开始', closed: '已结束' }
+
+export function educationSignupStatus(row) {
+  if (row.goodsType !== 'education') return null
+  const ext = row.educationExt
+  const phase = ext ? ext.signupPhase : 'open'
+  const label = educationSignupLabels[phase]
+  return { label: label || '—', nextEnded: label && !ext?.signupEnd ? phase !== 'closed' : null }
+}
+
 export function treeLabel(nodes, id) {
   for (const node of nodes || []) {
     if (String(node.categoryId ?? node.deptId ?? node.id) === String(id)) {

@@ -61,6 +61,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <select id="selectRetailGoodsForUpdate" parameterType="Long" resultMap="AppGoodsResult">
         <include refid="selectAppGoodsVo"/> WHERE goods_id=#{goodsId} FOR UPDATE
     </select>
+    <select id="selectEducationGoodsIdForUpdate" parameterType="Long" resultType="long">
+        select goods_id from app_goods where goods_id = #{goodsId} and goods_type = 'education' for update
+    </select>
     <select id="selectAppGoodsList" parameterType="AppGoods" resultMap="AppGoodsResult">
         <include refid="selectAppGoodsListVo"/>
         <where>

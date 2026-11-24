@@ -5,7 +5,7 @@ SET @education_signup_ddl = IF(
               AND table_name = 'app_goods_education_ext'
               AND column_name = 'signup_closed'),
     'SELECT 1',
-    'ALTER TABLE app_goods_education_ext ADD COLUMN signup_closed tinyint(1) NOT NULL DEFAULT 0 COMMENT ''手动结束报名（仅无截止日）'''
+    'ALTER TABLE app_goods_education_ext ADD COLUMN signup_closed tinyint(1) NOT NULL DEFAULT 0 COMMENT ''报名是否已结束（未设置截止日的课程）'''
 );
 PREPARE education_signup_stmt FROM @education_signup_ddl;
 EXECUTE education_signup_stmt;

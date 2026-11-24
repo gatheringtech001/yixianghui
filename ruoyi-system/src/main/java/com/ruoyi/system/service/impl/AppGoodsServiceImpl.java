@@ -294,19 +294,26 @@ public class AppGoodsServiceImpl implements IAppGoodsService
 
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
-    public void changeEducationSignup(Long goodsId, boolean ended) {
-        AppGoods goods = appGoodsMapper.selectAppGoodsByGoodsId(goodsId);
-        if (goods == null || !"education".equals(goods.getGoodsType())) {
+    public String changeEducationSignup(Long goodsId, boolean ended) {
+        // Lock the parent even when a legacy course has no extension row yet.
+        if (appGoodsMapper.selectEducationGoodsIdForUpdate(goodsId) == null) {
             throw new ServiceException("未找到课程");
+        }
+        AppGoodsEducationExt previous = appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsId(goodsId);
+        if (previous != null && StringUtils.isNotEmpty(previous.getSignupEnd())) {
+            throw new ServiceException("报名状态由截止日期决定");
+        }
+        boolean alreadyEnded = previous != null && Boolean.TRUE.equals(previous.getSignupClosed());
+        if (alreadyEnded == ended) {
+            throw new ServiceException("报名状态没有变化，请刷新后再试");
         }
         appGoodsEducationExtMapper.changeUndatedCourseSignup(goodsId, ended);
         AppGoodsEducationExt saved = appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsId(goodsId);
-        if (saved == null) {
-            throw new ServiceException("未找到课程");
+        if (saved == null || StringUtils.isNotEmpty(saved.getSignupEnd())
+                || Boolean.TRUE.equals(saved.getSignupClosed()) != ended) {
+            throw new ServiceException("报名设置已变更，请刷新后再试");
         }
-        if (StringUtils.isNotEmpty(saved.getSignupEnd())) {
-            throw new ServiceException("该课程按报名截止日期自动结束");
-        }
+        return saved.getSignupPhase();
     }
 
     private void saveEducationExt(AppGoods appGoods) {

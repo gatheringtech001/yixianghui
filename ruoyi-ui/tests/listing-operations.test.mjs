@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { publicationIssues, publicationLabel, treeLabel, plainContent, reviewQuery, isNewPublication } from '../src/utils/listing-operations.mjs'
+import { publicationIssues, publicationLabel, treeLabel, plainContent, reviewQuery, isNewPublication, educationSignupStatus } from '../src/utils/listing-operations.mjs'
 
 const goods = { goodsName: '测试课程', goodsCover: '/cover.jpg', deptId: 105, categoryId: 63, price: 250, stock: 5, goodsType: 'education' }
 test('publication labels preserve the existing 0/1 contract', () => {
@@ -50,4 +50,17 @@ test('native hotel package pricing is in options, with no fabricated SKU stock',
 })
 test('explicitly unlimited education does not require fabricated stock', () => {
   assert.deepEqual(publicationIssues({ ...goods, stock: 0, educationExt: { classSizeMax: 0 } }, 'goods'), [])
+})
+
+test('course signup uses the same status label regardless of whether a deadline controls it', () => {
+  const ended = { ...goods, educationExt: { signupPhase: 'closed' } }
+  assert.deepEqual(educationSignupStatus(ended), { label: '已结束', nextEnded: false })
+  assert.deepEqual(educationSignupStatus({ ...ended, educationExt: { signupPhase: 'closed', signupEnd: '2026-11-19' } }), { label: '已结束', nextEnded: null })
+})
+
+test('signup status preserves the start schedule, ignores publication, and skips non-courses', () => {
+  assert.deepEqual(educationSignupStatus({ ...goods, status: '0' }), { label: '报名中', nextEnded: true })
+  assert.deepEqual(educationSignupStatus({ ...goods, educationExt: { signupPhase: 'not_start' } }), { label: '未开始', nextEnded: true })
+  assert.deepEqual(educationSignupStatus({ ...goods, educationExt: {} }), { label: '—', nextEnded: null })
+  assert.equal(educationSignupStatus({ ...goods, goodsType: 'hotel' }), null)
 })

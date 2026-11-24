@@ -1,6 +1,7 @@
 package com.ruoyi.system.domain;
 
 import com.ruoyi.system.mapper.AppGoodsEducationExtMapper;
+import com.ruoyi.system.mapper.AppGoodsMapper;
 import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.Statement;
@@ -31,12 +32,17 @@ class EducationSignupMapperTest {
 
         Configuration config = new Configuration(new Environment("test", new JdbcTransactionFactory(), source));
         config.getTypeAliasRegistry().registerAlias("AppGoodsEducationExt", AppGoodsEducationExt.class);
-        String resource = "mapper/system/AppGoodsEducationExtMapper.xml";
-        try (InputStream xml = getClass().getResourceAsStream("/" + resource)) {
-            new XMLMapperBuilder(xml, config, resource, config.getSqlFragments()).parse();
+        config.getTypeAliasRegistry().registerAlias("AppGoods", AppGoods.class);
+        for (String resource : new String[] {"mapper/system/AppGoodsEducationExtMapper.xml", "mapper/system/AppGoodsMapper.xml"}) {
+            try (InputStream xml = getClass().getResourceAsStream("/" + resource)) {
+                new XMLMapperBuilder(xml, config, resource, config.getSqlFragments()).parse();
+            }
         }
 
         try (SqlSession session = new SqlSessionFactoryBuilder().build(config).openSession()) {
+            AppGoodsMapper goodsMapper = session.getMapper(AppGoodsMapper.class);
+            assertEquals(Long.valueOf(20L), goodsMapper.selectEducationGoodsIdForUpdate(20L));
+            assertNull(goodsMapper.selectEducationGoodsIdForUpdate(21L));
             AppGoodsEducationExtMapper mapper = session.getMapper(AppGoodsEducationExtMapper.class);
             AppGoodsEducationExt course = new AppGoodsEducationExt();
             course.setGoodsId(19L);
