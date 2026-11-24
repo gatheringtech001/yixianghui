@@ -47,3 +47,7 @@ export function delApp_goods(goodsId) {
 export function changeGoodsPublication(goodsId, data) {
   return request({ url: '/system/app_goods/' + goodsId + '/publication', method: 'put', data })
 }
+
+export function changeEducationSignup(goodsId, ended) {
+  return request({ url: '/system/app_goods/' + goodsId + '/education-signup', method: 'put', params: { ended } })
+}

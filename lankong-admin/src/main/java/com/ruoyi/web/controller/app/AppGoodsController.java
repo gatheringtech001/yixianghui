@@ -34,6 +34,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 
 import org.springframework.web.bind.annotation.RequestMapping;
 
+import org.springframework.web.bind.annotation.RequestParam;
+
 import org.springframework.web.bind.annotation.RestController;
 
 import com.ruoyi.common.annotation.Log;
@@ -222,6 +224,18 @@ public class AppGoodsController extends BaseController
 
         return toAjax(appGoodsService.updateAppGoods(appGoods));
 
+    }
+
+
+
+    @ApiOperation("手动结束或恢复无截止日课程报名")
+    @PreAuthorize("@ss.hasPermi('system:app_goods:edit')")
+    @Log(title = "课程报名状态", businessType = BusinessType.UPDATE)
+    @PutMapping("/{goodsId}/education-signup")
+    public AjaxResult changeEducationSignup(@PathVariable("goodsId") Long goodsId, @RequestParam("ended") boolean ended)
+    {
+        appGoodsService.changeEducationSignup(goodsId, ended);
+        return success();
     }
 
 

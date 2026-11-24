@@ -7,6 +7,7 @@ import java.util.Map;
 
 import com.ruoyi.common.constant.CacheConstants;
 import com.ruoyi.common.core.redis.RedisCache;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.spring.SpringUtils;
@@ -21,6 +22,8 @@ import com.ruoyi.system.mapper.AppGoodsSkuOptionMapper;
 import com.ruoyi.system.mapper.AppGoodsEducationExtMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.system.mapper.AppGoodsMapper;
 import com.ruoyi.system.domain.AppGoods;
 import com.ruoyi.system.service.IAppGoodsService;
@@ -287,6 +290,23 @@ public class AppGoodsServiceImpl implements IAppGoodsService
             }
         }
         return appGoods;
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public void changeEducationSignup(Long goodsId, boolean ended) {
+        AppGoods goods = appGoodsMapper.selectAppGoodsByGoodsId(goodsId);
+        if (goods == null || !"education".equals(goods.getGoodsType())) {
+            throw new ServiceException("未找到课程");
+        }
+        appGoodsEducationExtMapper.changeUndatedCourseSignup(goodsId, ended);
+        AppGoodsEducationExt saved = appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsId(goodsId);
+        if (saved == null) {
+            throw new ServiceException("未找到课程");
+        }
+        if (StringUtils.isNotEmpty(saved.getSignupEnd())) {
+            throw new ServiceException("该课程按报名截止日期自动结束");
+        }
     }
 
     private void saveEducationExt(AppGoods appGoods) {

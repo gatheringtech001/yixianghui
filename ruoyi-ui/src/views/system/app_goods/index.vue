@@ -118,11 +118,11 @@
       <el-table-column label="商品" min-width="250"><template slot-scope="{row}"><div class="listing-identity"><image-preview :src="row.goodsCover" :width="48" :height="48"/><div><strong>{{ row.goodsName }}</strong><small>{{ typeLabel(row.goodsType) }} · {{ categoryLabel(row.categoryId) }} · {{ row.deptName || '未分配站点' }}</small></div></div></template></el-table-column>
       <el-table-column label="价格" width="145" prop="price" sortable="custom"><template slot-scope="{row}"><strong>¥{{ row.price }}</strong><small class="listing-secondary">会员 ¥{{ row.vipPrice == null ? row.price : row.vipPrice }} / {{ row.unit || '份' }}</small></template></el-table-column>
       <el-table-column label="库存" width="90"><template slot-scope="{row}">{{ row.isSku === 1 ? '按规格' : row.stock == null ? '—' : row.stock }}</template></el-table-column>
-      <el-table-column label="状态" width="100"><template slot-scope="{row}"><el-tag size="small" :type="String(row.status) === '1' ? 'success' : 'info'">{{ publicationLabel(row.status) }}</el-tag></template></el-table-column>
-      <el-table-column label="操作" width="245" align="right"><template slot-scope="{row}"><el-button type="text" size="mini" @click="handlePreview(row)">预览</el-button><el-button type="text" size="mini" @click="openAI(row)" v-hasPermi="['system:app_goods:edit']">AI</el-button><el-button type="text" size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_goods:edit']">编辑</el-button><el-button size="mini" :type="String(row.status) === '1' ? 'default' : 'primary'" :loading="publicationBusy === row.goodsId" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_goods:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button></template></el-table-column>
+      <el-table-column label="状态" width="116"><template slot-scope="{row}"><el-tag size="small" :type="String(row.status) === '1' ? 'success' : 'info'">{{ publicationLabel(row.status) }}</el-tag><el-tag v-if="educationSignupEnded(row)" size="mini" type="info">已结束</el-tag></template></el-table-column>
+      <el-table-column label="操作" width="310" align="right"><template slot-scope="{row}"><el-button type="text" size="mini" @click="handlePreview(row)">预览</el-button><el-button type="text" size="mini" @click="openAI(row)" v-hasPermi="['system:app_goods:edit']">AI</el-button><el-button type="text" size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_goods:edit']">编辑</el-button><el-button v-if="canChangeEducationSignup(row)" type="text" size="mini" :loading="educationSignupBusy === row.goodsId" :disabled="educationSignupBusy !== null" @click="toggleEducationSignup(row)" v-hasPermi="['system:app_goods:edit']">{{ educationSignupEnded(row) ? '恢复报名' : '结束报名' }}</el-button><el-button size="mini" :type="String(row.status) === '1' ? 'default' : 'primary'" :loading="publicationBusy === row.goodsId" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_goods:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button></template></el-table-column>
     </el-table>
 
-    <div v-loading="loading" class="listing-mobile"><article v-for="row in app_goodsList" :key="row.goodsId" class="listing-mobile-card"><div class="listing-mobile-heading"><strong>{{ row.goodsName }}</strong><el-tag size="mini" :type="String(row.status) === '1' ? 'success' : 'info'">{{ publicationLabel(row.status) }}</el-tag></div><p>{{ typeLabel(row.goodsType) }} · {{ categoryLabel(row.categoryId) }}</p><p>¥{{ row.price }} / {{ row.unit || '份' }} · 库存 {{ row.isSku === 1 ? '按规格' : row.stock }}</p><div class="listing-mobile-actions"><el-button size="mini" @click="handlePreview(row)">预览</el-button><el-button size="mini" @click="openAI(row)" v-hasPermi="['system:app_goods:edit']">AI</el-button><el-button size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_goods:edit']">编辑</el-button><el-button size="mini" type="primary" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_goods:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button></div></article><el-empty v-if="!loading && !app_goodsList.length" description="没有符合条件的商品" /></div>
+    <div v-loading="loading" class="listing-mobile"><article v-for="row in app_goodsList" :key="row.goodsId" class="listing-mobile-card"><div class="listing-mobile-heading"><strong>{{ row.goodsName }}</strong><span class="listing-state-tags"><el-tag size="mini" :type="String(row.status) === '1' ? 'success' : 'info'">{{ publicationLabel(row.status) }}</el-tag><el-tag v-if="educationSignupEnded(row)" size="mini" type="info">已结束</el-tag></span></div><p>{{ typeLabel(row.goodsType) }} · {{ categoryLabel(row.categoryId) }}</p><p>¥{{ row.price }} / {{ row.unit || '份' }} · 库存 {{ row.isSku === 1 ? '按规格' : row.stock }}</p><div class="listing-mobile-actions"><el-button size="mini" @click="handlePreview(row)">预览</el-button><el-button size="mini" @click="openAI(row)" v-hasPermi="['system:app_goods:edit']">AI</el-button><el-button size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_goods:edit']">编辑</el-button><el-button v-if="canChangeEducationSignup(row)" type="text" size="mini" :loading="educationSignupBusy === row.goodsId" :disabled="educationSignupBusy !== null" @click="toggleEducationSignup(row)" v-hasPermi="['system:app_goods:edit']">{{ educationSignupEnded(row) ? '恢复报名' : '结束报名' }}</el-button><el-button size="mini" type="primary" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_goods:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button></div></article><el-empty v-if="!loading && !app_goodsList.length" description="没有符合条件的商品" /></div>
     <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize"
                 @pagination="getList" />
 
@@ -615,7 +615,7 @@
 
 <script>
 import { exportQuery } from '@/utils/guanjia.mjs'
-import { listApp_goods, getApp_goods, delApp_goods, addApp_goods, updateApp_goods, changeGoodsPublication } from "@/api/system/app_goods";
+import { listApp_goods, getApp_goods, delApp_goods, addApp_goods, updateApp_goods, changeGoodsPublication, changeEducationSignup } from "@/api/system/app_goods";
 import ListingPreview from '@/components/ListingPreview'
 import { educationCopyIssues } from '@/utils/education-copy.mjs'
 import { publicationIssues, publicationLabel, treeLabel, isNewPublication } from '@/utils/listing-operations.mjs'
@@ -647,7 +647,7 @@ export default {
   },
   data() {
     return {
-      initialPublicationStatus: '0', editSection: 'basic', previewVisible: false, previewConfirmable: false, saving: false, publicationBusy: null,
+      initialPublicationStatus: '0', editSection: 'basic', previewVisible: false, previewConfirmable: false, saving: false, publicationBusy: null, educationSignupBusy: null,
       goodsId: null,
       goodsInfo: {},
       skuList: [],
@@ -951,6 +951,23 @@ export default {
         this.getList()
       } catch (error) { /* API errors are displayed by the request interceptor. */ }
       finally { this.publicationBusy = null }
+    },
+    educationSignupEnded(row) {
+      return row.goodsType === 'education' && row.educationExt && row.educationExt.signupPhase === 'closed'
+    },
+    canChangeEducationSignup(row) {
+      return row.goodsType === 'education' && (!row.educationExt || !row.educationExt.signupEnd)
+    },
+    async toggleEducationSignup(row) {
+      if (this.educationSignupBusy !== null) return
+      const ended = !this.educationSignupEnded(row)
+      this.educationSignupBusy = row.goodsId
+      try {
+        await changeEducationSignup(row.goodsId, ended)
+        this.$message.success(ended ? '报名已结束' : '已恢复报名')
+        this.getList()
+      } catch (error) { /* API errors are displayed by the request interceptor. */ }
+      finally { this.educationSignupBusy = null }
     },
     createDefaultEducationExt() {
       return {
@@ -1741,8 +1758,9 @@ export default {
             optionList: this.isEducationGoods ? [] : processedSkuList,
             features: featureList
           };
-          if (this.isEducationGoods && !formData.educationExt) {
-            formData.educationExt = this.createDefaultEducationExt();
+          if (this.isEducationGoods) {
+            const ext = formData.educationExt || this.createDefaultEducationExt()
+            formData.educationExt = { ...ext, signupEnd: ext.signupEnd || '' }
           }
           this.saving = true;
           if (this.form.goodsId != null) {
@@ -1783,6 +1801,8 @@ export default {
 };
 </script>
 <style scoped>
+.listing-state-tags { display: flex; gap: 4px; flex: 0 0 auto; }
+.listing-mobile-actions { flex-wrap: wrap; }
 .filter-card {
   background: #fff;
   border-radius: 8px;

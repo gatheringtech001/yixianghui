@@ -49,6 +49,13 @@ class UnlimitedEducationCapacityTest {
         assertTrue(assertThrows(InvocationTargetException.class, () -> validate(g)).getCause() instanceof ServiceException);
     }
 
+    @Test void manualEndingRejectsSignupEvenWithUnlimitedCapacity() {
+        AppGoods g = course(0, 0L); g.getEducationExt().setSignupClosed(true);
+        Throwable cause = assertThrows(InvocationTargetException.class, () -> validate(g)).getCause();
+        assertTrue(cause instanceof ServiceException);
+        assertEquals("课程已结束", cause.getMessage());
+    }
+
     @Test void legacyProjectionOnlyChangesExplicitUnlimitedPublishedCourses() {
         AppGoods g = course(0, 0L);
         EducationCapacityPolicy.prepareLegacyAvailability(g);

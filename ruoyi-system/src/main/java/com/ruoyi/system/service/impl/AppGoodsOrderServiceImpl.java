@@ -2,7 +2,6 @@ package com.ruoyi.system.service.impl;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -502,24 +501,16 @@ public class AppGoodsOrderServiceImpl implements IAppGoodsOrderService
             ext = appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsId(goods.getGoodsId());
             goods.setEducationExt(ext);
         }
+        if (ext != null) {
+            String phase = ext.getSignupPhase();
+            if ("closed".equals(phase)) throw new ServiceException("课程已结束");
+            if ("not_start".equals(phase)) throw new ServiceException("报名尚未开始");
+        }
         Long stock = goods.getStock();
         if (!EducationCapacityPolicy.isUnlimited(goods) && (stock == null || stock <= 0)) {
             throw new ServiceException("报名名额已满");
         }
         if (ext != null) {
-            LocalDate today = LocalDate.now();
-            if (StringUtils.isNotEmpty(ext.getSignupStart())) {
-                LocalDate signupStart = LocalDate.parse(ext.getSignupStart());
-                if (today.isBefore(signupStart)) {
-                    throw new ServiceException("报名尚未开始");
-                }
-            }
-            if (StringUtils.isNotEmpty(ext.getSignupEnd())) {
-                LocalDate signupEnd = LocalDate.parse(ext.getSignupEnd());
-                if (today.isAfter(signupEnd)) {
-                    throw new ServiceException("报名时间已截止");
-                }
-            }
             Integer classSizeMax = ext.getClassSizeMax();
             if (classSizeMax != null && classSizeMax > 0) {
                 int enrolled = appGoodsOrderMapper.countEducationActiveSignupByGoodsId(goods.getGoodsId());
