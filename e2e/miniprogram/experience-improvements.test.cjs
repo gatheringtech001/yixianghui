@@ -140,7 +140,7 @@ test('customer-facing education branding is 芳华学院 while category matching
   assert.match(home, /entry-title">芳华学院</)
   assert.match(home, /旅居、活动、芳华学院一站式服务/)
   assert.match(classify, /switcher-item[\s\S]*?<text>芳华学院<\/text>/)
-  assert.match(classify, /categoryName === '老年教育'/)
+  assert.match(classify, /\['老年教育', '芳华学院'\]\.includes\(item\.categoryName\)/)
   assert.match(classify, /this\.isEducationTab \? '芳华学院'/)
   assert.match(classify, /未找到芳华学院分类/)
   assert.match(educationDetail, /逸享荟芳华学院课程/)
