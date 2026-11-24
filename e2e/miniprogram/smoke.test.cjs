@@ -135,7 +135,19 @@ test('home, education and product details use the local production snapshot', { 
       action: () => invokeCurrentVmMethod(miniProgram, 'goClassify', '老年教育')
     })
     await runStep(testContext, {
-      label: 'wait for the production education course',
+      label: 'switch to the ended courses category',
+      action: async () => {
+        await waitUntil(async () => {
+          const page = await miniProgram.currentPage()
+          if (!page || page.path !== 'pages/classify/classify') return false
+          const state = await getCurrentPageState(miniProgram, ['goodsCatrgoryList'])
+          return state.goodsCatrgoryList?.some(item => item.categoryId === 'ended' && item.categoryName === '已结束')
+        })
+        await invokeCurrentVmMethod(miniProgram, 'menuFn', { categoryId: 'ended' })
+      }
+    })
+    await runStep(testContext, {
+      label: 'wait for the ended education course',
       action: () => waitUntil(async () => {
         const page = await miniProgram.currentPage()
         if (!page || page.path !== 'pages/classify/classify') return false
@@ -182,8 +194,10 @@ test('home, education and product details use the local production snapshot', { 
     })
     const educationDetailState = await getCurrentPageState(miniProgram, [
       'host',
-      'courseData'
+      'courseData',
+      'signupPhase'
     ])
+    assert.equal(educationDetailState.signupPhase, 'closed')
     assert.equal(educationDetailState.courseData.name, '水彩绘画')
     assert.ok(educationDetailState.courseData.materialNote)
     await assertImageSourcesAvailable(

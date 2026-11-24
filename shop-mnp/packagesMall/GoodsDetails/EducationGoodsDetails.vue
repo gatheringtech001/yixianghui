@@ -51,6 +51,10 @@
 						<text class="info-label">{{ labels.signupRange }}</text>
 						<text class="info-value">{{ signupRangeText }}</text>
 					</view>
+					<view class="info-item" v-if="courseData.startDate">
+						<text class="info-label">开课日期</text>
+						<text class="info-value">{{ courseData.startDate }}</text>
+					</view>
 					<view class="info-item" v-if="courseData.courseTime">
 						<text class="info-label">{{ labels.courseTime }}</text>
 						<text class="info-value">{{ courseData.courseTime }}</text>
@@ -91,7 +95,8 @@
 				<text class="btn-label">分享</text>
 			</button>
 			<view class="btn secondary" @click="callPhone">{{ labels.consultPhone }}</view>
-			<view class="btn primary" :class="{ disabled: !canApply }" @click="applyCourse">{{ applyButtonText }}</view>
+			<view v-if="canApply" class="btn primary" @click="applyCourse">{{ applyButtonText }}</view>
+			<view v-else class="btn primary disabled" aria-disabled="true">{{ applyButtonText }}</view>
 		</view>
 		<AuthProfilePopup ref="authProfilePopup" />
 	</view>
@@ -129,6 +134,7 @@
 				courseData: null,
 				courseId: '',
 				loading: false,
+				refreshingCourse: false,
 				loadError: '',
 				signupPhase: 'open',
 				currencySymbol: '\uFFE5',
@@ -161,7 +167,7 @@
 			signupRangeText() {
 				if (!this.courseData) return ''
 				const start = this.courseData.signupStart
-				const end = this.courseData.signupEnd || this.courseData.startDate
+				const end = this.courseData.signupEnd
 				if (start && end) return `${start} ~ ${end}`
 				if (start) return start
 				if (end) return end
@@ -175,8 +181,9 @@
 		onShow() {
 			bindPageAuthPopup(this)
 			this.loadCollectState()
-			if (this.courseData) {
+			if (this.courseData && this.courseId) {
 				this.refreshSignupPhase()
+				return this.getCourseDetail(this.courseId, true)
 			}
 		},
 		onResize() {
@@ -203,11 +210,7 @@
 					this.signupPhase = 'open'
 					return
 				}
-				this.signupPhase = getCourseSignupPhase({
-					signupStart: this.courseData.signupStart,
-					signupEnd: this.courseData.signupEnd,
-					startDate: this.courseData.startDate
-				})
+				this.signupPhase = getCourseSignupPhase(this.courseData)
 			},
 			setPageScrollHeight() {
 				this.$nextTick(() => {
@@ -307,20 +310,26 @@
 				if (education) uni.setStorageSync('currentCls', education.categoryId)
 				uni.switchTab({ url: '/pages/classify/classify' })
 			},
-			getCourseDetail(id) {
-				if (this.loading) return
-				this.courseId = /^\d+$/.test(String(id || '')) && Number(id) > 0 ? String(id) : ''
-				this.courseData = null
-				this.collectId = null
+			getCourseDetail(id, keepExisting = false) {
+				if (this.loading || this.refreshingCourse) return
+				const courseId = /^\d+$/.test(String(id || '')) && Number(id) > 0 ? String(id) : ''
+				const preserve = keepExisting && this.courseData && this.courseId === courseId
+				this.courseId = courseId
+				if (!preserve) {
+					this.courseData = null
+					this.collectId = null
+				}
 				this.loadError = ''
 				if (!this.courseId) {
 					this.loadError = '未找到课程信息，请从课程列表重新进入'
 					return
 				}
-				this.loading = true
+				this.refreshingCourse = true
+				this.loading = !preserve
 				return getGoodsInfo(this.courseId).then(res => {
 					const data = res && res.data
 					if (!data || !data.goodsId || !data.goodsName) {
+						this.courseData = null
 						this.loadError = '该课程暂不可查看，请选择其他课程'
 						return
 					}
@@ -353,6 +362,7 @@
 						materialNote: ext.materialNote || courseMeta.note,
 						signupStart: ext.signupStart || '',
 						signupEnd: ext.signupEnd || '',
+						signupClosed: ext.signupClosed === true,
 						startDate: ext.startDate || '',
 						price: data.vipPrice || data.price,
 						paidSignupCount: data.paidSignupCount != null && String(data.paidSignupCount).trim() !== '' && Number.isFinite(Number(data.paidSignupCount))
@@ -371,10 +381,12 @@
 						this.setPageScrollHeight()
 					})
 				}).catch(() => {
+					if (preserve) return
 					this.courseData = null
 					this.loadError = '课程详情加载失败，请检查网络后重试'
 				}).finally(() => {
 					this.loading = false
+					this.refreshingCourse = false
 					this.setPageScrollHeight()
 				})
 			},
@@ -384,6 +396,7 @@
 				})
 			},
 			applyCourse() {
+				if (this.courseData && this.courseId) this.refreshSignupPhase()
 				if (!this.canApply) {
 					uni.showToast({
 						icon: 'none',

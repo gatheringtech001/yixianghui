@@ -84,13 +84,16 @@ test('service initially renders 12 cards, reveals all cards incrementally and re
 
 test('slow old service requests cannot overwrite a new category', async () => {
   const resolvers = []
-  const {page} = service({getGoodsList: () => new Promise(r => resolvers.push(r))})
+  const {page} = service({
+    getCourseSignupPhase: require('../../shop-mnp/utils/courseSignup.js').getCourseSignupPhase,
+    getGoodsList: () => new Promise(r => resolvers.push(r))
+  })
   page.getGoodsListFn()
   page.goodsCatrgorySelect = 60
   page.getGoodsListFn()
-  resolvers[1]({data: [{goodsId: 2}]})
+  resolvers[1]({data: [{goodsId: 2, goodsType: 'education'}]})
   await new Promise(r => setImmediate(r))
-  resolvers[0]({data: [{goodsId: 1}]})
+  resolvers[0]({data: [{goodsId: 1, goodsType: 'education'}]})
   await new Promise(r => setImmediate(r))
   assert.equal(page.goodsList[0].goodsId, 2)
 })

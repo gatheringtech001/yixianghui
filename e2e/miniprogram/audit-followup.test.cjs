@@ -4,13 +4,14 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 const loadPage = require('./vue-page-harness.cjs')
+const { getCourseSignupPhase } = require('../../shop-mnp/utils/courseSignup.js')
 const read = file => fs.readFileSync(path.resolve(__dirname, '../../shop-mnp', file), 'utf8')
 const importSource = source => import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 
 function service(deps = {}) {
   const result = loadPage('pages/classify/classify.vue', {
     TabBar: {}, AuthProfilePopup: {}, sharePageMixin: {},
-    isVisibleCatalogGoods: () => true, ...deps
+    isVisibleCatalogGoods: () => true, getCourseSignupPhase, ...deps
   })
   Object.assign(result.page, {
     navbarList: [{categoryId:58, categoryName:'老年教育'}, {categoryId:32, linkType:'activity'}, {categoryId:33, categoryName:'云南好物'}],
@@ -25,7 +26,7 @@ test('service errors never masquerade as empty results; retry recovers and faile
   let fail = true
   const {page, source} = service({getGoodsList: async () => {
     if (fail) throw Error('offline')
-    return {data:[{goodsId:1, paidSignupCount:3}]}
+    return {data:[{goodsId:1, goodsType:'education', paidSignupCount:3}]}
   }})
   await page.loadContentList()
   assert.match(page.contentError, /加载失败/)
@@ -60,7 +61,7 @@ test('populated course and activity tabs refresh on returning, but preparing tab
   const options = []
   const {page, component} = service({
     bindPageAuthPopup() {}, uni:{getStorageSync:()=>''},
-    getGoodsList: async (_, o) => {options.push(o); return {data:[{goodsId:1,paidSignupCount:4}]}},
+    getGoodsList: async (_, o) => {options.push(o); return {data:[{goodsId:1,goodsType:'education',paidSignupCount:4}]}},
     getActivityList: async (_, o) => {options.push(o); return {rows:[{activityId:1,signCount:5}]}}
   })
   page.goodsList = [{goodsId:1,paidSignupCount:3}]

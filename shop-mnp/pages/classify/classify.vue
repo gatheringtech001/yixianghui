@@ -81,7 +81,7 @@
 					<button class="retry-button" @click="loadContentList" :disabled="loading">重新加载</button>
 				</view>
 				<block v-if="isEducationTab">
-					<view class="course-hero" v-if="showEducationHero">
+					<view class="course-hero" v-if="showEducationHero && goodsCatrgorySelect !== 'ended'">
 						<text class="eyebrow">张庙街道老年学校 · 2026秋季</text>
 						<view class="hero-title">线下小班课程报名</view>
 						<text class="hero-desc">每门课程每周一次，一学期共10次课。线下授课，小班授课（≤18人）。招满10人开班，2026年9月开课。报名时间为2026年06月23日起至课程开课。</text>
@@ -89,7 +89,7 @@
 					<view class="stay-card" v-for="item in visibleGoodsList" :key="item.goodsId" @click="goodsFn(item)">
 						<image :src="mediaUrl(item.image)" mode="aspectFill" lazy-load @error="onCatalogImageError(item.image)" />
 						<view class="listing-body">
-							<view class="card-title">{{ item.goodsName }}</view>
+							<view class="card-title">{{ item.goodsName }} <text class="course-ended" v-if="goodsCatrgorySelect === 'ended'">已结束</text></view>
 							<view class="meta" v-if="item.summary">{{ item.summary }}</view>
 							<view class="tags" v-if="item.tagList && item.tagList.length">
 								<text class="outline-chip" v-for="(tag, tagIndex) in item.tagList.slice(0, 3)" :key="tagIndex">{{ tag }}</text>
@@ -208,6 +208,7 @@
 	} from '@/utils/catalogRequests'
 	import { catalogImageUrl, catalogImageKey } from '@/utils/catalogImage'
 	import { parseCourseMeta } from '@/utils/courseMeta'
+	import { getCourseSignupPhase } from '@/utils/courseSignup'
 	import { compactListingText, catalogPriceParts, travelCatalogOverview } from '@/utils/travelPresentation'
 	import {
 		getTravelCategoryRows,
@@ -232,7 +233,7 @@
 			},
 			isEducationTab() {
 				const item = this.currentNavbarItem
-				return !!(item && item.categoryName === '老年教育')
+				return !!(item && ['老年教育', '芳华学院'].includes(item.categoryName))
 			},
 			isActivityTab() {
 				const item = this.currentNavbarItem
@@ -248,7 +249,7 @@
 			},
 			emptyListText() {
 				if (this.isActivityTab) return '暂无活动'
-				if (this.isEducationTab) return '暂无课程'
+				if (this.isEducationTab) return this.goodsCatrgorySelect === 'ended' ? '暂无已结束的课程' : '暂无课程'
 				return '暂无商品'
 			},
 			searchPlaceholder() {
@@ -581,7 +582,7 @@
 				if (this.isEducationTab) return
 				this.syncNavbarListFromCache()
 				const applyEducation = () => {
-					const item = this.navbarList.find(v => v.categoryName === '老年教育')
+					const item = this.navbarList.find(v => ['老年教育', '芳华学院'].includes(v.categoryName))
 					if (item) {
 						this.applyNavbarItem(item)
 						return true
@@ -697,16 +698,9 @@
 							this.travelGoodsRows
 						).map(row => row.category)
 					}
-					this.goodsCatrgoryList = [{
-						categoryId: 0,
-						categoryName: '全部'
-					}]
-					categoryRows.forEach(item => {
-						this.goodsCatrgoryList.push({
-							categoryId: item.categoryId,
-							categoryName: item.categoryName
-						})
-					})
+					this.goodsCatrgoryList = this.isEducationTab
+						? this.buildActivitySideList(categoryRows)
+						: [{ categoryId: 0, categoryName: '全部' }, ...categoryRows]
 					const pending = this.pendingSubCls
 					this.pendingSubCls = null
 					if (pending != null && pending !== '') {
@@ -725,10 +719,9 @@
 				} catch (err) {
 					if (requestId !== this.contentRequestId) return
 					console.log('getGoodsCatrgorys', err)
-					this.goodsCatrgoryList = [{
-						categoryId: 0,
-						categoryName: '全部'
-					}]
+					this.goodsCatrgoryList = this.isEducationTab
+						? this.buildActivitySideList([])
+						: [{ categoryId: 0, categoryName: '全部' }]
 					this.getGoodsListFn()
 				} finally {
 					this.setBodyScrollHeight()
@@ -780,7 +773,8 @@
 				const requestId = ++this.contentRequestId
 				this.loading = true
 				this.contentError = ''
-				const categoryId = this.goodsCatrgorySelect == 0
+				const endedCourses = this.isEducationTab && this.goodsCatrgorySelect === 'ended'
+				const categoryId = this.goodsCatrgorySelect == 0 || endedCourses
 					? this.navbarSelect
 					: this.goodsCatrgorySelect
 				const params = {
@@ -804,10 +798,13 @@
 				}
 				return getGoodsList(params, { refresh: this.isEducationTab }).then(res => {
 					if (requestId !== this.contentRequestId) return
-					this.goodsList = []
-					;(res.data || []).filter(isVisibleCatalogGoods).forEach((item) => {
-						this.goodsList.push(this.buildGoodsListItem(item))
-					})
+					const now = new Date()
+					this.goodsList = (res.data || []).filter(isVisibleCatalogGoods).filter(item => {
+						if (!this.isEducationTab) return true
+						const ended = item.goodsType === 'education' &&
+							getCourseSignupPhase(item.educationExt || {}, now) === 'closed'
+						return ended === endedCourses
+					}).map(this.buildGoodsListItem)
 				}).catch(err => {
 					if (requestId !== this.contentRequestId) return
 					console.log('getGoodsList', err)

@@ -1,10 +1,10 @@
 /**
  * 课程报名阶段
  * - not_start：未到报名开始日
- * - closed：已过报名截止日
+ * - closed：已过报名截止日，或无截止日且管理员已结束
  * - open：可报名
  *
- * 报名截止日为空时，回退用开课日 startDate（与业务文案「报名至开课」一致）
+ * 截止当天仍可报名；截止日以北京时间为准，开课日不参与截止判断。
  */
 function pad2(n) {
 	return n < 10 ? '0' + n : '' + n
@@ -22,36 +22,38 @@ export function toDateKey(value) {
 }
 
 export function getTodayKey(now = new Date()) {
-	const d = now instanceof Date ? now : new Date(now)
+	const timestamp = new Date(now).getTime()
+	const d = new Date(timestamp + 8 * 60 * 60 * 1000)
 	if (!Number.isFinite(d.getTime())) return ''
-	return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+	return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`
 }
 
 export function getCourseSignupPhase(ext = {}, now = new Date()) {
 	const today = getTodayKey(now)
 	if (!today) return 'open'
 
+	const endKey = toDateKey(ext.signupEnd)
+	if (endKey ? today > endKey : ext.signupClosed === true) {
+		return 'closed'
+	}
+
 	const startKey = toDateKey(ext.signupStart)
 	if (startKey && today < startKey) {
 		return 'not_start'
 	}
 
-	const endKey = toDateKey(ext.signupEnd) || toDateKey(ext.startDate)
-	if (endKey && today > endKey) {
-		return 'closed'
-	}
 	return 'open'
 }
 
 export function getCourseSignupPhaseText(phase) {
 	if (phase === 'not_start') return '报名尚未开始'
-	if (phase === 'closed') return '报名已截止'
+	if (phase === 'closed') return '已结束'
 	return '报名中'
 }
 
 export function getCourseApplyButtonText(phase) {
 	if (phase === 'not_start') return '报名尚未开始'
-	if (phase === 'closed') return '报名已截止'
+	if (phase === 'closed') return '已结束'
 	return '立即报名'
 }
 

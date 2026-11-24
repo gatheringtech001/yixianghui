@@ -94,7 +94,8 @@
 				</view>
 				<view class="text_view">{{ labels.payAmount }}</view>
 			</view>
-			<view class="pay_button_view" @click="submitOrder">{{ labels.goPay }}</view>
+			<view v-if="signupPeriodError" class="pay_button_view signup-disabled" aria-disabled="true">{{ signupPeriodError }}</view>
+			<view v-else class="pay_button_view" @click="submitOrder">{{ labels.goPay }}</view>
 		</view>
 
 		<u-popup v-model="noticePopup.show" @touchmove.stop.prevent mode="bottom" border-radius="20" :closeable="true">
@@ -122,6 +123,7 @@
 				pageScrollHeight: 0,
 				goodsId: null,
 				goodsDetail: null,
+				loadingDetail: false,
 				educationExt: {},
 				courseSummary: '',
 				contactName: '',
@@ -163,6 +165,7 @@
 			}
 		},
 		computed: {
+			signupPeriodError() { return this.getSignupPeriodError() },
 			nameError() { return String(this.contactName || '').trim() ? '' : '请填写联系人的真实姓名' },
 			phoneError() { return /^1[3-9]\d{9}$/.test(String(this.contactPhone || '').trim()) ? '' : '请填写正确的11位手机号码' },
 			coverUrl() {
@@ -232,6 +235,9 @@
 			this.prefillContactInfo()
 			this.loadGoodsDetail(options.id)
 		},
+		onShow() {
+			if (this.goodsId && this.goodsDetail) return this.loadGoodsDetail(this.goodsId)
+		},
 		onReady() {
 			this.setPageScrollHeight()
 		},
@@ -257,7 +263,9 @@
 				return num.toFixed(2)
 			},
 			loadGoodsDetail(id) {
-				getGoodsInfo(id).then(res => {
+				if (this.loadingDetail) return
+				this.loadingDetail = true
+				return getGoodsInfo(id).then(res => {
 					const data = res.data || {}
 					if (data.goodsType !== 'education') {
 						uni.redirectTo({
@@ -277,6 +285,8 @@
 						title: '\u8bfe\u7a0b\u4fe1\u606f\u52a0\u8f7d\u5931\u8d25',
 						icon: 'none'
 					})
+				}).finally(() => {
+					this.loadingDetail = false
 				})
 			},
 			resolveSignupNotice(features) {
@@ -288,9 +298,10 @@
 				return prepareRichTextHtml(noticeFeature.content, this.host)
 			},
 			getSignupPeriodError() {
+				if (this.loadingDetail) return '正在核对报名状态…'
 				const phase = getCourseSignupPhase(this.educationExt || {})
 				if (phase === 'not_start') return '报名尚未开始'
-				if (phase === 'closed') return '报名时间已截止'
+				if (phase === 'closed') return '课程已结束'
 				return ''
 			},
 			openNoticePopup() {

@@ -187,6 +187,7 @@ $soft: #f7f7f5;
 		}
 	}
 
+	.pay_button_view.signup-disabled { background: #ddd9d1; color: #59554e; }
 	.pay_button_view {
 		flex-shrink: 0;
 		min-width: 220rpx;

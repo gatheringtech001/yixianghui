@@ -360,6 +360,15 @@ $rail-bg: #f6f3ed;
 		flex: 1;
 	}
 
+	.course-ended {
+		display: inline-block;
+		margin-left: 8rpx;
+		padding: 2rpx 12rpx;
+		border-radius: 12rpx;
+		background: #efede8;
+		color: #59554e;
+		font-size: 22rpx;
+	}
 	.course-sales {
 		color: $muted;
 		font-size: 24rpx;
