@@ -151,7 +151,7 @@
 
     <listing-preview :visible.sync="previewVisible" :confirmable="previewConfirmable" :busy="saving" :name="form.goodsName" :cover="form.goodsCover" :status="form.status" :rows="previewRows" :sections="previewSections" :notice="educationCopyNotice" @confirm="commitForm" />
     <!-- 添加或修改商品对话框 -->
-    <el-dialog :title="title" :visible.sync="open" width="900px" custom-class="listing-editor" append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
+    <el-dialog :title="title" :visible.sync="open" width="900px" custom-class="listing-editor" append-to-body :before-close="requestEditorClose" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <el-form ref="form" :model="form" :rules="rules" label-width="100px"><el-tabs v-model="editSection"><el-tab-pane label="基本信息" name="basic">
         <!--        <el-form-item label="祖级分类" prop="categoryIds">-->
         <!--          <el-input v-model="form.categoryIds" placeholder="请输入祖级分类" />-->
@@ -433,7 +433,15 @@
         </el-form-item>
         </el-tab-pane></el-tabs>
       </el-form>
-      <div slot="footer" class="dialog-footer editor-actions"><el-radio-group v-model="form.status" size="small"><el-radio-button label="0">暂不上架</el-radio-button><el-radio-button label="1">上架</el-radio-button></el-radio-group><div><el-button :disabled="saving" @click="cancel">取消</el-button><el-button type="primary" :loading="saving" @click="preparePreview">预览并保存</el-button></div></div>
+      <div slot="footer" class="dialog-footer editor-actions"><el-radio-group v-model="form.status" size="small"><el-radio-button label="0">暂不上架</el-radio-button><el-radio-button label="1">上架</el-radio-button></el-radio-group><div><el-button :disabled="saving" @click="requestEditorClose">取消</el-button><el-button type="primary" :loading="saving" @click="preparePreview">预览并保存</el-button></div></div>
+    </el-dialog>
+    <el-dialog title="有未保存的修改" :visible.sync="closePromptVisible" width="min(420px, 94vw)" append-to-body :close-on-click-modal="false" @opened="$refs.keepEditing.$el.focus()">
+      <div>关闭前要保存本次修改吗？</div>
+      <div slot="footer">
+        <el-button ref="keepEditing" size="small" @click="closePromptVisible = false">继续编辑</el-button>
+        <el-button size="small" type="danger" plain @click="discardEditorChanges">不保存关闭</el-button>
+        <el-button size="small" type="primary" @click="previewEditorChanges">预览并保存</el-button>
+      </div>
     </el-dialog>
     <el-dialog title="添加商品特色" :visible.sync="showAddFeatureDialog" width="400px">
       <!-- 修改表单绑定 -->
@@ -672,6 +680,8 @@ export default {
   data() {
     return {
       initialPublicationStatus: '0', editSection: 'basic', previewVisible: false, previewConfirmable: false, saving: false, publicationBusy: null, educationSignupBusy: null,
+      editorBaseline: null,
+      closePromptVisible: false,
       goodsId: null,
       goodsInfo: {},
       skuList: [],
@@ -1492,10 +1502,43 @@ export default {
         this.app_goods_categoryOptions.push(data);
       });
     },
-    // 取消按钮
-    cancel() {
-      this.open = false;
-      this.reset();
+    editorSnapshot() {
+      // Quill represents a cleared field as an empty paragraph.
+      const contentValue = html => html === '<p><br></p>' ? null : html
+      const features = {}
+      for (const key of Object.keys(this.form.features || {})) {
+        features[key] = contentValue(this.form.features[key])
+      }
+      const form = { ...this.form, features, content: contentValue(this.form.content) }
+      return JSON.stringify([form, this.skuList, this.featureTabs],
+        (key, value) => value == null || value === '' ? null : value)
+    },
+    openListingEditor(title) {
+      this.title = title
+      this.editorBaseline = null
+      this.open = true
+      // Capture after Vue applies type defaults and the form controls initialize.
+      this.$nextTick(() => {
+        if (this.open) this.editorBaseline = this.editorSnapshot()
+      })
+    },
+    requestEditorClose() {
+      if (!this.open || this.saving || this.previewVisible || this.closePromptVisible) return
+      if (this.editorBaseline === this.editorSnapshot()) {
+        this.open = false
+        return
+      }
+      this.closePromptVisible = true
+    },
+    discardEditorChanges() {
+      if (!this.closePromptVisible) return
+      this.closePromptVisible = false
+      this.open = false
+    },
+    previewEditorChanges() {
+      if (!this.closePromptVisible) return
+      this.closePromptVisible = false
+      this.preparePreview()
     },
     cancelFeature(){
       this.showAddFeatureDialog = false;
@@ -1597,10 +1640,7 @@ export default {
       this.reset();
       this.getCategoryTreeselect();
       this.getDeptTreeselect();
-      this.open = true;
-      this.title = "添加商品";
-      // 初始化默认激活标签为空
-      this.activeFeatureTab = '';
+      this.openListingEditor("添加商品");
     },
     /** 修改按钮操作 */
     handleUpdate(row) {
@@ -1615,8 +1655,6 @@ export default {
         if (this.form.goodsType === 'education' && !this.form.educationExt) {
           this.$set(this.form, 'educationExt', this.createDefaultEducationExt());
         }
-        this.open = true;
-        this.title = "修改商品";
         // 加载SKU数据（如果存在）
         if (response.data.optionList) {
           this.skuList = response.data.optionList.map(sku => this.normalizeSkuStatus(sku));
@@ -1692,6 +1730,7 @@ export default {
         if (this.featureTabs.length > 0 && !this.activeFeatureTab) {
           this.activeFeatureTab = this.featureTabs[0].key;
         }
+        this.openListingEditor("修改商品");
       });
     },
     // 格式化标签显示名称
