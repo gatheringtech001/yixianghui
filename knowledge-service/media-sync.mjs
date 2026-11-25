@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { deflateRawSync } from 'node:zlib';
 import { pathToFileURL } from "node:url";
 import { chunkDocument, contentHash, pointId, sparseVector } from "./lib.mjs";
 import { AzureModels, QdrantStore } from "./service.mjs";
@@ -121,7 +122,8 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
     throw new Error('Invalid or incomplete media replacement finalization');
   }
   const retired = await loadRetiredSources();
-  const retiredSourceIds = (snapshot.replacement ? snapshot.replacementRecords : snapshot.records)
+  const submittedRecords = snapshot.replacement ? snapshot.replacementRecords : snapshot.records;
+  const retiredSourceIds = submittedRecords
     .map(row => 'media:' + row.id).filter(id => retired.has(id));
   const retiredRecords = snapshot.records.filter(record => retired.has(`media:${record.id}`)).length;
   snapshot = { ...snapshot, records: snapshot.records.filter(record => !retired.has(`media:${record.id}`)) };
@@ -327,22 +329,35 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
       videoCacheCleanup = { errors: 1 };
     }
   }
-  const policyBits = Buffer.alloc(Math.ceil((snapshot.replacementRecords?.length ?? 0) / 8));
-  if (snapshot.replacement && policyExcluded.size) snapshot.replacementRecords.forEach(({ id }, i) => {
-    if (policyExcluded.has(`media:${id}`)) policyBits[i >> 3] |= 1 << (i % 8);
-  });
+  let policyBits;
+  if (policyExcluded.size) {
+    // Bind each bit to the submitted order, before retired records are filtered.
+    policyBits = Buffer.alloc(Math.ceil(submittedRecords.length / 8));
+    submittedRecords.forEach(({ id }, i) => {
+      if (policyExcluded.has(`media:${id}`)) policyBits[i >> 3] |= 1 << (i % 8);
+    });
+  }
   return { records: snapshot.records.length, indexedPoints: pending.length, changedRecords: completed,
     payloadUpdates, retiredRecords, removedRecords, replacement: snapshot.replacement === true, missingCandidates: missingCandidates.length,
     failures: (snapshot.failures?.length ?? 0) + ingestionFailures.size, failedRecords: [...ingestionFailures.keys()],
     failureDetails: [...ingestionFailures].slice(0, 5).map(([id, error]) => ({ id, error })), retiredSourceIds,
     policyBlocked: policyExcluded.size,
     ...(videoCacheCleanup ? { videoCacheCleanup } : {}),
-    ...(snapshot.replacement && policyExcluded.size ? { policyBits: policyBits.toString('base64') } : {}) };
+    ...(policyBits ? { policyBits: policyBits.toString('base64') } : {}) };
 }
 
 export function assertMediaIngestionComplete(result) {
   if (result.failures) throw new Error(`Media ingestion incomplete: ${result.failures} record(s) failed`);
   return result;
+}
+
+export function formatMediaPublicationReceipt(receipt, compact = false) {
+  const raw = JSON.stringify(receipt);
+  const stdoutLimit = 4096; // Run Command instanceView retains only the last 4 KiB.
+  if (!compact || Buffer.byteLength(raw) < stdoutLimit) return raw;
+  const encoded = JSON.stringify({ compressedMediaReceipt: deflateRawSync(raw).toString('base64') });
+  if (Buffer.byteLength(encoded) < stdoutLimit && Buffer.byteLength(raw) <= 1024 * 1024) return encoded;
+  return JSON.stringify({ publicationHash: receipt.publicationHash, mediaReceiptTooLarge: true });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -355,8 +370,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     models: new AzureModels({ baseUrl: process.env.AZURE_OPENAI_BASE_URL, apiKey: process.env.AZURE_OPENAI_KEY,
       apiVersion: process.env.AZURE_OPENAI_API_VERSION, embeddingModel: process.env.AZURE_EMBEDDING_MODEL }),
   });
-  console.log(JSON.stringify({ ...result, failedRecords: result.failedRecords.slice(0, 3),
+  const compact = process.argv[3] === '--compact-receipt';
+  const receipt = { ...result, failedRecords: result.failedRecords.slice(0, 3),
     failureDetails: result.failureDetails.slice(0, 3).map(row => ({ ...row, error: row.error.slice(0, 160) })),
-    publicationHash: contentHash(bytes) }));
+    publicationHash: contentHash(bytes) };
+  if (!compact && !result.replacement) delete receipt.policyBits; // Older publishers never requested batch identities.
+  console.log(formatMediaPublicationReceipt(receipt, compact));
   assertMediaIngestionComplete(result);
 }

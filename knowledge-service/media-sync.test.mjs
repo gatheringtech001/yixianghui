@@ -176,8 +176,9 @@ test('policy-blocked image is isolated, omitted from finalization by exact hash,
     replacementRecords: records.map(r => ({ id: r.id, sourceHash: contentHash(JSON.stringify(r)) })) } });
   await batch([record]);
   blocked = true;
-  const mixed = await batch([record, other]);
+  const mixed = await batch([other, record]);
   assert.equal(mixed.failures, 0); assert.equal(mixed.policyBlocked, 1); assert.equal(mixed.changedRecords, 1);
+  assert.equal(mixed.policyBits, 'Ag==');
   assert.equal(points.has(mediaPoints(record, base.createdAt)[0].id), false);
   assert.equal((await batch([record])).policyBlocked, 1);
   assert.equal(calls, 2);

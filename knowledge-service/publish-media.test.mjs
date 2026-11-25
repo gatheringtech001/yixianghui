@@ -4,7 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { publishMedia, publicationBatches, publishSnapshot, refreshDocuments, retireDocumentMedia } from './publish-media.mjs';
+import zlib from 'node:zlib';
+import { formatMediaPublicationReceipt } from './media-sync.mjs';
+import { publishMedia, publicationBatches, publicationResult, publishSnapshot, refreshDocuments, retireDocumentMedia } from './publish-media.mjs';
 
 test('deleted-document media retirement uses an isolated scope and never replaces or republishes the media generation', async () => {
   let script, snapshot;
@@ -206,6 +208,58 @@ test('partial publication carries exact retired source IDs across batches', asyn
   await assert.rejects(publishMedia(file, async () => ({
     failures: 0, retiredRecords: 1,
   })), /Invalid batch retirement receipt/);
+});
+
+test('warm batch receipt retains exact exclusions within Azure stdout limit', () => {
+  const hash = 'a'.repeat(64);
+  const bitmap = Buffer.alloc(Math.ceil(13933 / 8));
+  bitmap[1741] = 16; // Last submitted record.
+  const receipt = { records: 13913, indexedPoints: 0, changedRecords: 0, payloadUpdates: 0,
+    retiredRecords: 20, removedRecords: 0, replacement: false, missingCandidates: 0,
+    failures: 0, failedRecords: [], failureDetails: [],
+    retiredSourceIds: Array.from({ length: 20 }, (_, i) => `media:yuque:image:${crypto.createHash('sha256').update(String(i)).digest('hex')}:${i}`),
+    policyBlocked: 1, policyBits: bitmap.toString('base64'), publicationHash: hash };
+  const legacy = formatMediaPublicationReceipt(receipt);
+  assert.ok(Buffer.byteLength(legacy + '\n') > 4096);
+  const compact = formatMediaPublicationReceipt(receipt, true);
+  assert.ok(Buffer.byteLength(compact + '\n') <= 4096, 'stdout would truncate the current receipt');
+  assert.deepEqual(publicationResult({ output: compact }, hash), receipt);
+  assert.deepEqual(publicationResult({ output: legacy }, hash), receipt);
+  assert.equal(publicationResult({ output: compact }, 'b'.repeat(64)), null);
+  assert.equal(publicationResult({ output: compact.slice(0, -8) }, hash), null);
+  const oversized = { publicationHash: hash, padding: 'x'.repeat(1024 * 1024) };
+  const packed = zlib.deflateRawSync(JSON.stringify(oversized)).toString('base64');
+  assert.equal(publicationResult({ output: JSON.stringify({ compressedMediaReceipt: packed }) }, hash), null);
+  assert.deepEqual(JSON.parse(formatMediaPublicationReceipt(oversized, true)),
+    { publicationHash: hash, mediaReceiptTooLarge: true });
+});
+
+test('partial publication carries each batch policy exclusion without treating a count as an identity', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-partial-policy-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'snapshot.json');
+  const records = Array.from({ length: 129 }, (_, i) => ({ id: 'image:' + i, media: { kind: 'image' } }));
+  await fs.writeFile(file, JSON.stringify({ version: 1, partial: true, replacement: false, records }));
+  const publish = (receipt = {}) => publishMedia(file, async ({ records: batch }) => {
+    const policy = Buffer.alloc(Math.ceil(batch.length / 8));
+    policy[0] = batch.length > 1 ? 2 : 1;
+    return { failures: 0, retiredSourceIds: batch.length > 1 ? ['media:image:0'] : [],
+      policyBlocked: 1, policyBits: policy.toString('base64'), ...receipt };
+  });
+  const result = await publish();
+  assert.equal(result.finalized, false);
+  assert.deepEqual(result.retiredSourceIds, ['media:image:0', 'media:image:1', 'media:image:128']);
+  assert.deepEqual(result.policyBlockedSourceIds, ['media:image:1', 'media:image:128']);
+  await assert.rejects(publish({ policyBits: undefined }), /Invalid media policy exclusion bitmap/);
+  await assert.rejects(publish({ policyBits: 'Ag==!' }), /Invalid media policy exclusion bitmap/);
+  const tail = Buffer.alloc(16);
+  tail[0] = 2;
+  await assert.rejects(publishMedia(file, async ({ records: batch }) => ({ failures: 0,
+    policyBlocked: 1, policyBits: batch.length > 1 ? tail.toString('base64') : 'Ag==' })), /Invalid media policy exclusion bitmap/);
+  await assert.rejects(publish({ policyBlocked: 2 }), /Media policy exclusion count mismatch/);
+  const overlap = Buffer.alloc(16);
+  overlap[0] = 1;
+  await assert.rejects(publish({ policyBits: overlap.toString('base64') }), /Ineligible media/);
 });
 
 test('only the matching failed ingestion receipt lets processing proceed', async () => {

@@ -18,7 +18,16 @@ const transientArm = error => /URLError|TimeoutError|ConnectionResetError|Remote
 
 export function publicationResult(view, hash) {
   for (const line of String(view?.output || '').trim().split('\n').reverse()) {
-    try { const result = JSON.parse(line); if (result.publicationHash === hash) return result; } catch {}
+    try {
+      let result = JSON.parse(line);
+      if (typeof result?.compressedMediaReceipt === 'string') {
+        if (Buffer.byteLength(line) >= 4096) continue;
+        const packed = Buffer.from(result.compressedMediaReceipt, 'base64');
+        if (packed.toString('base64') !== result.compressedMediaReceipt) continue;
+        result = JSON.parse(zlib.inflateRawSync(packed, { maxOutputLength: 1024 * 1024 }).toString('utf8'));
+      }
+      if (result?.publicationHash === hash) return result;
+    } catch {}
   }
   return null; // ARM can briefly return the preceding command's successful instanceView.
 }
@@ -165,7 +174,7 @@ console.log(JSON.stringify({textReconciliationComplete:true,publicationHash:'${h
 TEXT_RECEIPT
 exit 0
 fi
-node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui-knowledge/media-snapshot.json
+node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui-knowledge/media-snapshot.json --compact-receipt
 `;
   const body = { location: "eastasia", properties: { source: { script },
     protectedParameters: parts.map((value, index) => ({ name: `MEDIA_PART_${index}`, value })),
@@ -206,6 +215,10 @@ node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui
     // instead of replaying the write or accepting its preceding receipt.
     const sameStart = submitError && (!view?.startTime || view.startTime === previousView?.startTime);
     const receipt = sameStart ? null : publicationResult(view, hash);
+    if (receipt?.mediaReceiptTooLarge && (!view.startTime || Date.parse(view.startTime) >= submittedAt)
+        && ['Succeeded', 'Failed'].includes(view.executionState)) {
+      throw new Error('Remote media receipt exceeds the output limit; publication cannot be verified');
+    }
     if (sameStart && attempt >= 5 && !['Running', 'Pending'].includes(view?.executionState)) throw submitError;
     if (view?.executionState === "Succeeded" && view.exitCode === 0) {
       if (!receipt || (view.startTime && Date.parse(view.startTime) < submittedAt)) continue;
@@ -223,6 +236,27 @@ node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui
     if (attempt % 3 === 0) console.log(JSON.stringify({ mediaPublish: "running" }));
   }
   throw new Error('Media publish did not finish within the remote execution and status-polling deadline');
+}
+
+function receiptPolicyExclusions(receipt, records, retiredSourceIds) {
+  if ((receipt?.policyBlocked === undefined || receipt.policyBlocked === 0) && receipt?.policyBits === undefined) return [];
+  const bits = Buffer.from(typeof receipt?.policyBits === 'string' ? receipt.policyBits : '', 'base64');
+  if (bits.toString('base64') !== receipt?.policyBits || bits.length !== Math.ceil(records.length / 8)
+      || (records.length % 8 && bits.at(-1) >> (records.length % 8))) {
+    throw new Error('Invalid media policy exclusion bitmap');
+  }
+  const retired = new Set(retiredSourceIds);
+  const excluded = [];
+  records.forEach((record, i) => {
+    if (!(bits[i >> 3] & (1 << (i % 8)))) return;
+    const id = 'media:' + record.id;
+    if (retired.has(id) || !['image', 'video'].includes(recordIdentity(record).kind)) {
+      throw new Error('Ineligible media in policy exclusions');
+    }
+    excluded.push(id);
+  });
+  if (receipt.policyBlocked !== excluded.length) throw new Error('Media policy exclusion count mismatch');
+  return excluded;
 }
 
 export async function publishMedia(file, publish = publishSnapshot) {
@@ -245,6 +279,7 @@ export async function publishMedia(file, publish = publishSnapshot) {
   }
   const batches = publicationBatches(snapshot, warmIds);
   const batchRetiredSourceIds = [];
+  const batchPolicyBlockedSourceIds = [];
   let failures = 0;
   for (let index = 0; index < batches.length; index++) {
     const receipt = await publish({ ...snapshot, replacement: false, records: batches[index], partial: true,
@@ -263,6 +298,7 @@ export async function publishMedia(file, publish = publishSnapshot) {
         throw new Error('Invalid batch retirement receipt');
       }
       batchRetiredSourceIds.push(...retired);
+      batchPolicyBlockedSourceIds.push(...receiptPolicyExclusions(receipt, batches[index], retired));
     }
   }
   if (failures) throw new Error(`Media ingestion incomplete: ${failures} record(s) pending retry; replacement withheld`);
@@ -272,24 +308,12 @@ export async function publishMedia(file, publish = publishSnapshot) {
   if (snapshot.replacement) final = await publish({ ...snapshot, records: [], partial: false, refreshText: false,
     replacementRecords: snapshot.records.map(recordIdentity) });
   if (publish === publishSnapshot && snapshot.replacement && final?.replacement !== true) throw new Error('Missing media replacement finalization receipt');
-  const policyBlockedSourceIds = [];
-  if (final?.policyBlocked || final?.policyBits) {
-    const bits = Buffer.from(final.policyBits || '', 'base64');
-    if (bits.length !== Math.ceil(snapshot.records.length / 8)
-        || (snapshot.records.length % 8 && bits.at(-1) >> (snapshot.records.length % 8))) {
-      throw new Error('Invalid media policy exclusion bitmap');
-    }
-    snapshot.records.forEach((record, i) => {
-      if (!(bits[i >> 3] & (1 << (i % 8)))) return;
-      if (!['image', 'video'].includes(recordIdentity(record).kind)) throw new Error('Ineligible media in policy exclusions');
-      policyBlockedSourceIds.push('media:' + record.id);
-    });
-    if (final.policyBlocked !== policyBlockedSourceIds.length) throw new Error('Media policy exclusion count mismatch');
-  }
+  const retired = snapshot.replacement ? final?.retiredSourceIds ?? [] : batchRetiredSourceIds;
+  const policyBlockedSourceIds = snapshot.replacement
+    ? receiptPolicyExclusions(final, snapshot.records, retired) : batchPolicyBlockedSourceIds;
   const result = { mediaPublicationComplete: true, snapshotSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
     finalized: snapshot.replacement === true && final?.replacement === true,
-    retiredSourceIds: [...(snapshot.replacement ? final?.retiredSourceIds ?? [] : batchRetiredSourceIds),
-      ...policyBlockedSourceIds], policyBlockedSourceIds };
+    retiredSourceIds: [...retired, ...policyBlockedSourceIds], policyBlockedSourceIds };
   return result;
 }
 
