@@ -12,9 +12,13 @@ const IMAGE_DEMUXER = new Map([
 
 function resizeForIndex(bytes, mime) {
   // No network access, secondary inputs or on-disk files in the decoder.
+  // JPEG supports reduced-resolution IDCT; allow larger coded panoramas
+  // only on that decoder while keeping the decoded frame and allocation bounded.
+  const limits = mime === 'image/jpeg' ? ['-max_pixels', '100000000', '-lowres', '1']
+    : ['-max_pixels', '70000000'];
   return new Promise((resolve, reject) => {
     const child = execFile('ffmpeg', ['-nostdin', '-v', 'error', '-max_alloc', String(256 * 1024 ** 2),
-      '-protocol_whitelist', 'pipe', '-threads', '1', '-max_pixels', '70000000',
+      '-protocol_whitelist', 'pipe', '-threads', '1', ...limits,
       '-f', IMAGE_DEMUXER.get(mime), '-i', 'pipe:0', '-filter_threads', '1', '-frames:v', '1',
       '-vf', "scale='min(1600,iw)':'min(1600,ih)':force_original_aspect_ratio=decrease,setsar=1",
       '-c:v', 'mjpeg', '-threads', '1', '-q:v', '4', '-f', 'image2pipe', 'pipe:1'],

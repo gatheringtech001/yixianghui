@@ -48,6 +48,32 @@ test('image indexing cancels a source that exceeds the hard byte limit without a
   }), labeler: { complete: () => assert.fail('Over-limit content reached the model') } }), /indexing source limit/);
   assert.equal(cancelled, true);
 });
+
+test('a large JPEG panorama can be decoded at reduced resolution for indexing', async () => {
+  const jpeg = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=15296x4986',
+    '-frames:v', '1', '-threads', '1', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'],
+  { maxBuffer: 2 * 1024 ** 2, timeout: 15000 });
+  // Real JPEG APP segments keep the fixture valid while exercising the byte
+  // threshold without relying on JPEG compression ratio or committing a 21 MB file.
+  const app = Buffer.alloc(65537);
+  app.writeUInt16BE(0xffef, 0);
+  app.writeUInt16BE(65535, 2);
+  const original = Buffer.concat([jpeg.subarray(0, 2), ...Array(325).fill(app), jpeg.subarray(2)]);
+  assert.ok(original.length > 20 * 1024 ** 2);
+  const next = await indexImage(payload, {
+    open: async () => new Response(original, { headers: { 'content-type': 'image/jpeg' } }),
+    labeler: { config: { model: 'test' }, complete: async body => {
+      const thumbnail = Buffer.from(body.messages[1].content[0].image_url.url.split(',')[1], 'base64');
+      const dimensions = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height',
+        '-of', 'csv=p=0', '-i', 'pipe:0'], { input: thumbnail, encoding: 'utf8' }).trim().split(',').map(Number);
+      assert.equal(dimensions[0], 1600);
+      assert.ok(Math.abs(dimensions[1] - 522) < 3);
+      return { output: { description: '横向全景', text: 'clean', face: false, prominentFace: false } };
+    } },
+  });
+  assert.equal(next.media.imageIndex.description, '横向全景');
+  assert.equal(next.media.imageIndex.contentHash, createHash('sha256').update(original).digest('hex'));
+});
 test('versioned face evidence upgrades ambiguous legacy faces, not all indexed images', async () => {
   const next = await indexImage(payload, options('natural'));
   const legacy = face => ({ ...next, media: { ...next.media, imageIndex: { ...next.media.imageIndex, face, facePolicyVersion: undefined, prominentFace: undefined } } });
