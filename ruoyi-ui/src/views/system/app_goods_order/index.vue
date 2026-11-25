@@ -354,6 +354,9 @@
           <small>{{ maskPhone(scope.row.contactPhone) }}</small>
         </template>
       </el-table-column>
+      <el-table-column label="小程序昵称" align="center" prop="miniProgramNickname" min-width="130" show-overflow-tooltip>
+        <template slot-scope="scope">{{ scope.row.miniProgramNickname || '未记录' }}</template>
+      </el-table-column>
       <el-table-column v-if="orderScope === 'hotel'" label="入住 / 离店" align="center" min-width="190">
         <template slot-scope="scope">
           {{ parseTime(scope.row.checkInDate, '{y}-{m}-{d}') || '—' }} /
@@ -464,6 +467,9 @@
       <el-form ref="form" :model="form" :rules="rules" label-width="80px">
         <el-form-item label="用户ID" prop="userId">
           <el-input v-model="form.userId" placeholder="请输入用户ID" />
+        </el-form-item>
+        <el-form-item v-if="form.orderId != null" label="小程序昵称" label-width="100px">
+          {{ form.miniProgramNickname || '未记录' }}
         </el-form-item>
         <el-form-item label="商品ID" prop="goodsId">
           <el-input v-model="form.goodsId" placeholder="请输入商品ID" />
@@ -909,7 +915,9 @@ export default {
       this.$refs["form"].validate(valid => {
         if (valid) {
           if (this.form.orderId != null) {
-            updateApp_goods_order(this.form).then(response => {
+            const payload = { ...this.form };
+            delete payload.miniProgramNickname;
+            updateApp_goods_order(payload).then(response => {
               this.$modal.msgSuccess("修改成功");
               this.open = false;
               this.getList();

@@ -38,6 +38,9 @@ import com.ruoyi.common.core.page.TableDataInfo;
 public class AppActivityOrderController extends BaseController
 {
     @Autowired
+    private AdminMiniProgramNicknames miniProgramNicknames;
+
+    @Autowired
     private IAppActivityOrderService appActivityOrderService;
 
     @Autowired
@@ -60,7 +63,9 @@ public class AppActivityOrderController extends BaseController
                 order.setActivityInfo(activity);
             }
         }
-        return getDataTable(list);
+        TableDataInfo response = getDataTable(list);
+        response.setRows(miniProgramNicknames.rows(list, AppActivityOrder::getUserId));
+        return response;
     }
 
     /**
@@ -91,7 +96,7 @@ public class AppActivityOrderController extends BaseController
         if (order != null && order.getActivityId() != null) {
             order.setActivityInfo(appActivityService.selectAppActivityByActivityId(order.getActivityId()));
         }
-        return success(order);
+        return success(miniProgramNicknames.detail(order, AppActivityOrder::getUserId));
     }
 
     /**

@@ -32,6 +32,9 @@ import com.ruoyi.common.core.page.TableDataInfo;
 public class AppGoodsOrderController extends BaseController
 {
     @Autowired
+    private AdminMiniProgramNicknames miniProgramNicknames;
+
+    @Autowired
     private com.ruoyi.system.service.impl.RetailOrderStore retailOrderStore;
     @Autowired
     private IAppGoodsOrderService appGoodsOrderService;
@@ -56,7 +59,9 @@ public class AppGoodsOrderController extends BaseController
     {
         startPage();
         List<AppGoodsOrder> list = appGoodsOrderService.selectAppGoodsOrderList(appGoodsOrder);
-        return getDataTable(list);
+        TableDataInfo response = getDataTable(list);
+        response.setRows(miniProgramNicknames.rows(list, AppGoodsOrder::getUserId));
+        return response;
     }
 
     /**
@@ -94,7 +99,7 @@ public class AppGoodsOrderController extends BaseController
             appGoodsOrder.setOrderAfterList(orderAfterService.selectAppGoodsOrderAfterList(afterWhere));
         }
         retailOrderStore.enrich(appGoodsOrder);
-        return success(appGoodsOrder);
+        return success(miniProgramNicknames.detail(appGoodsOrder, AppGoodsOrder::getUserId));
     }
 
     /**

@@ -125,6 +125,9 @@
       </el-table-column>
       <el-table-column label="用户ID" align="center" prop="userId" width="80" />
       <el-table-column label="报名人" align="center" prop="signName" width="100" />
+      <el-table-column label="小程序昵称" align="center" prop="miniProgramNickname" min-width="130" show-overflow-tooltip>
+        <template slot-scope="scope">{{ scope.row.miniProgramNickname || '未记录' }}</template>
+      </el-table-column>
       <el-table-column label="联系电话" align="center" prop="signMobile" width="120" />
       <el-table-column label="人数" align="center" prop="signCount" width="70" />
       <el-table-column label="应付金额" align="center" prop="moneyPayable" width="90">
@@ -195,6 +198,9 @@
         </el-form-item>
         <el-form-item label="活动ID" prop="activityId">
           <el-input v-model="form.activityId" placeholder="请输入活动ID" />
+        </el-form-item>
+        <el-form-item v-if="form.orderId != null" label="小程序昵称">
+          {{ form.miniProgramNickname || '未记录' }}
         </el-form-item>
         <el-form-item label="报名人姓名" prop="signName">
           <el-input v-model="form.signName" placeholder="请输入报名人姓名" />
@@ -357,7 +363,9 @@ export default {
       this.$refs["form"].validate(valid => {
         if (valid) {
           if (this.form.orderId != null) {
-            updateApp_activity_order(this.form).then(() => {
+            const payload = { ...this.form };
+            delete payload.miniProgramNickname;
+            updateApp_activity_order(payload).then(() => {
               this.$modal.msgSuccess("修改成功");
               this.open = false;
               this.getList();

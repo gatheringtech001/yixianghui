@@ -723,6 +723,7 @@
       <el-scrollbar style="height: 500px;">
         <el-descriptions :column="2" border :label-style="{ width: '150px',height:'30px'}" content-style="width:330px">
           <el-descriptions-item label="客户姓名">{{ form.customerName }}</el-descriptions-item>
+          <el-descriptions-item label="小程序昵称">{{ form.miniProgramNickname || '未记录' }}</el-descriptions-item>
           <el-descriptions-item label="联系电话">{{ form.linkMobile }}</el-descriptions-item>
           <el-descriptions-item label="所属站点">{{ form.deptName }} </el-descriptions-item>
           <el-descriptions-item label="客户编号">{{ form.customerNo }}</el-descriptions-item>
@@ -1410,7 +1411,8 @@ export default {
       // this.getDeptTreeselect();
       const customerId = row.customerId || this.ids
       getApp_customer(customerId).then(response => {
-        this.form = response.data;
+        this.form = { ...response.data };
+        delete this.form.miniProgramNickname;
         this.open = true;
         this.formDisabled = false; // 确保修改时表单可编辑
         this.title = "修改客户资料";

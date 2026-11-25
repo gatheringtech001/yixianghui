@@ -3,7 +3,7 @@ export const COLUMN_GROUPS = [
   {
     key: 'basic',
     label: '基础档案',
-    props: ['consultantName', 'consultantId', 'customerName', 'deptName', 'customerNo', 'linkMobile', 'signTime', 'acquisitionChannel', 'customerLabel', 'customerInfo', 'idcard', 'sex', 'birthday', 'age']
+    props: ['consultantName', 'consultantId', 'customerName', 'miniProgramNickname', 'deptName', 'customerNo', 'linkMobile', 'signTime', 'acquisitionChannel', 'customerLabel', 'customerInfo', 'idcard', 'sex', 'birthday', 'age']
   },
   {
     key: 'follow',
@@ -50,6 +50,7 @@ export const COLUMN_GROUPS = [
 export const DEFAULT_VISIBLE_PROPS = [
   'consultantName',
   'customerName',
+  'miniProgramNickname',
   'deptName',
   'customerNo',
   'linkMobile',
@@ -62,12 +63,14 @@ export const DEFAULT_VISIBLE_PROPS = [
   'liveAddress'
 ]
 
-const STORAGE_KEY = 'app_customer_visible_columns'
+const LEGACY_STORAGE_KEY = 'app_customer_visible_columns'
+const STORAGE_KEY = 'app_customer_visible_columns_v2'
 
 export const ALL_COLUMNS = [
   { prop: 'consultantName', label: '康养顾问', group: 'basic', minWidth: 100 },
   { prop: 'consultantId', label: '顾问ID', group: 'basic', width: 80 },
   { prop: 'customerName', label: '客户姓名', group: 'basic', minWidth: 100, fixed: 'left', sortable: true },
+  { prop: 'miniProgramNickname', label: '小程序昵称', group: 'basic', minWidth: 130 },
   { prop: 'deptName', label: '所属站点', group: 'basic', minWidth: 120 },
   { prop: 'customerNo', label: '客户编号', group: 'basic', width: 90, sortable: true },
   { prop: 'linkMobile', label: '联系电话', group: 'basic', width: 120, sortable: true },
@@ -146,6 +149,13 @@ export function loadVisibleColumnProps() {
     if (saved) {
       const parsed = JSON.parse(saved)
       if (Array.isArray(parsed) && parsed.length) return parsed
+    }
+    const legacy = JSON.parse(localStorage.getItem(LEGACY_STORAGE_KEY) || 'null')
+    if (Array.isArray(legacy) && legacy.length) {
+      if (!legacy.includes('miniProgramNickname')) {
+        legacy.splice(legacy.indexOf('customerName') + 1, 0, 'miniProgramNickname')
+      }
+      return legacy
     }
   } catch (e) {}
   return [...DEFAULT_VISIBLE_PROPS]
