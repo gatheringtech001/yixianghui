@@ -244,6 +244,7 @@ export async function publishMedia(file, publish = publishSnapshot) {
     snapshot.records.forEach((record, i) => { if (bits[i >> 3] & (1 << (i % 8))) warmIds.add(record.id); });
   }
   const batches = publicationBatches(snapshot, warmIds);
+  const batchRetiredSourceIds = [];
   let failures = 0;
   for (let index = 0; index < batches.length; index++) {
     const receipt = await publish({ ...snapshot, replacement: false, records: batches[index], partial: true,
@@ -252,6 +253,17 @@ export async function publishMedia(file, publish = publishSnapshot) {
       releaseVerifiedVideoSources: snapshot.replacement === true && batches[index].some(row => row.media?.kind === 'video'),
       refreshText: index === 0 });
     failures += receipt?.failures ?? 0;
+    if (!snapshot.replacement) {
+      // Partial publication has no finalization receipt. The batch receipts
+      // are the authority for which submitted records were already retired.
+      const retired = receipt?.retiredSourceIds ?? [];
+      const submitted = new Set(batches[index].map(row => 'media:' + row.id));
+      if (!Array.isArray(retired) || (receipt?.retiredRecords ?? retired.length) !== retired.length
+          || new Set(retired).size !== retired.length || retired.some(id => !submitted.has(id))) {
+        throw new Error('Invalid batch retirement receipt');
+      }
+      batchRetiredSourceIds.push(...retired);
+    }
   }
   if (failures) throw new Error(`Media ingestion incomplete: ${failures} record(s) pending retry; replacement withheld`);
   // A separate finalization receipt includes identities and hashes from ALL
@@ -276,7 +288,8 @@ export async function publishMedia(file, publish = publishSnapshot) {
   }
   const result = { mediaPublicationComplete: true, snapshotSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
     finalized: snapshot.replacement === true && final?.replacement === true,
-    retiredSourceIds: [...(final?.retiredSourceIds || []), ...policyBlockedSourceIds], policyBlockedSourceIds };
+    retiredSourceIds: [...(snapshot.replacement ? final?.retiredSourceIds ?? [] : batchRetiredSourceIds),
+      ...policyBlockedSourceIds], policyBlockedSourceIds };
   return result;
 }
 

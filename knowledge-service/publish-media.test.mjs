@@ -189,6 +189,25 @@ test('full multi-batch publication finalizes only after every batch succeeds', a
   await assert.rejects(publishMedia(file, () => assert.fail('must not publish incomplete data')), /incomplete/);
 });
 
+test('partial publication carries exact retired source IDs across batches', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-partial-retirements-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'snapshot.json');
+  const records = Array.from({ length: 129 }, (_, i) => ({ id: 'image:' + i, media: { kind: 'image' } }));
+  await fs.writeFile(file, JSON.stringify({ version: 1, partial: true, replacement: false, records }));
+  const result = await publishMedia(file, async batch => ({
+    failures: 0, retiredRecords: 1, retiredSourceIds: ['media:' + batch.records[0].id],
+  }));
+  assert.equal(result.finalized, false);
+  assert.deepEqual(result.retiredSourceIds, ['media:image:0', 'media:image:128']);
+  await assert.rejects(publishMedia(file, async () => ({
+    failures: 0, retiredRecords: 1, retiredSourceIds: ['media:image:128'],
+  })), /Invalid batch retirement receipt/);
+  await assert.rejects(publishMedia(file, async () => ({
+    failures: 0, retiredRecords: 1,
+  })), /Invalid batch retirement receipt/);
+});
+
 test('only the matching failed ingestion receipt lets processing proceed', async () => {
   const snapshot = { version: 1, records: [{ id: 'a' }], partial: true };
   const hash = crypto.createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
