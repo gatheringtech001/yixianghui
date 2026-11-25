@@ -10,6 +10,8 @@ const COMMAND_URL = "https://management.azure.com/subscriptions/3475925c-a76c-49
 const MAX_PACKED_BYTES = 600_000;
 const MAX_COLD_WORK = 128;
 const sourceHash = record => crypto.createHash('sha256').update(JSON.stringify(record)).digest('hex');
+const recordIdentity = record => ({ id: record.id, sourceHash: sourceHash(record),
+  kind: record.media?.sourceMode === 'yuque_article' ? 'yuque_article' : record.media?.kind });
 const safeDetail = value => String(value || '').replace(/https?:\/\/\S+/g, '[url]')
   .replace(/(?:Bearer\s+|(?:api[-_]?key|token|secret|password)[=:]\s*)[^\s,;]+/gi, '[redacted]').slice(-1800);
 const transientArm = error => /URLError|TimeoutError|ConnectionResetError|RemoteDisconnected|ETIMEDOUT|HTTP (?:408|429|500|502|503|504)\b/i.test(error?.message || '');
@@ -140,12 +142,13 @@ RETIRE
 exit 0
 fi
 if ${snapshot.planRecords ? 'true' : 'false'}; then
-node <<'PLAN'
-const fs=require('fs');
+node --input-type=module <<'PLAN'
+import fs from 'node:fs';
+import { isMediaPolicyBlocked } from './media-sync.mjs';
 const snapshot=JSON.parse(fs.readFileSync('/var/lib/yixianghui-knowledge/media-snapshot.json','utf8'));
 let manifest={records:{}};try{manifest=JSON.parse(fs.readFileSync('/var/lib/yixianghui-knowledge/media-manifest.json','utf8'))}catch(e){if(e.code!=='ENOENT')throw e}
 const bits=Buffer.alloc(Math.ceil(snapshot.planRecords.length/8));
-snapshot.planRecords.forEach((row,i)=>{if(!manifest.failures?.[row.id]&&(manifest.records[row.id]?.sourceHash===row.sourceHash||(manifest.policyBlocked?.[row.id]?.sourceHash===row.sourceHash&&manifest.policyBlocked?.[row.id]?.reason==='foundry_image_content_policy')))bits[i>>3]|=1<<(i%8)});
+snapshot.planRecords.forEach((row,i)=>{if(!manifest.failures?.[row.id]&&(manifest.records[row.id]?.sourceHash===row.sourceHash||isMediaPolicyBlocked(manifest.policyBlocked?.[row.id],row.sourceHash,row.kind)))bits[i>>3]|=1<<(i%8)});
 console.log(JSON.stringify({planned:true,warmBits:bits.toString('base64'),publicationHash:'${hash}'}));
 PLAN
 exit 0
@@ -235,7 +238,7 @@ export async function publishMedia(file, publish = publishSnapshot) {
   if (publish === publishSnapshot) {
     // This is a workload estimate only: warm records are STILL ingested and the final
     // replacement rechecks every source hash and vector. No authority/cache shortcut.
-    const plan = await publish({ version: 1, records: [], planRecords: snapshot.records.map(record => ({ id: record.id, sourceHash: sourceHash(record) })) });
+    const plan = await publish({ version: 1, records: [], planRecords: snapshot.records.map(recordIdentity) });
     const bits = Buffer.from(plan.warmBits, 'base64');
     if (!plan.planned || bits.length !== Math.ceil(snapshot.records.length / 8)) throw new Error('Invalid media workload plan');
     snapshot.records.forEach((record, i) => { if (bits[i >> 3] & (1 << (i % 8))) warmIds.add(record.id); });
@@ -255,22 +258,21 @@ export async function publishMedia(file, publish = publishSnapshot) {
   // batches. Never infer full coverage from the last partial batch.
   let final;
   if (snapshot.replacement) final = await publish({ ...snapshot, records: [], partial: false, refreshText: false,
-    replacementRecords: snapshot.records.map(record => ({ id: record.id,
-      sourceHash: sourceHash(record) })) });
+    replacementRecords: snapshot.records.map(recordIdentity) });
   if (publish === publishSnapshot && snapshot.replacement && final?.replacement !== true) throw new Error('Missing media replacement finalization receipt');
   const policyBlockedSourceIds = [];
   if (final?.policyBlocked || final?.policyBits) {
     const bits = Buffer.from(final.policyBits || '', 'base64');
     if (bits.length !== Math.ceil(snapshot.records.length / 8)
         || (snapshot.records.length % 8 && bits.at(-1) >> (snapshot.records.length % 8))) {
-      throw new Error('Invalid image policy exclusion bitmap');
+      throw new Error('Invalid media policy exclusion bitmap');
     }
     snapshot.records.forEach((record, i) => {
       if (!(bits[i >> 3] & (1 << (i % 8)))) return;
-      if (record.media?.kind !== 'image') throw new Error('Nonimage in image policy exclusions');
+      if (!['image', 'video'].includes(recordIdentity(record).kind)) throw new Error('Ineligible media in policy exclusions');
       policyBlockedSourceIds.push('media:' + record.id);
     });
-    if (final.policyBlocked !== policyBlockedSourceIds.length) throw new Error('Image policy exclusion count mismatch');
+    if (final.policyBlocked !== policyBlockedSourceIds.length) throw new Error('Media policy exclusion count mismatch');
   }
   const result = { mediaPublicationComplete: true, snapshotSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
     finalized: snapshot.replacement === true && final?.replacement === true,

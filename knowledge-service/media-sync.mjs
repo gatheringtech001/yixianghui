@@ -8,9 +8,19 @@ import { applyFileUsagePolicies, applyMediaUsagePolicy, readUsageReview } from '
 import { prepareImageIndex } from './image-index.mjs';
 import { currentImageIndex } from './image-index.mjs';
 import { FeishuSource } from './service.mjs';
-import { LunaImagePolicyBlocked, LunaReranker } from './luna.mjs';
+import { LunaImagePolicyBlocked, LunaVideoPolicyBlocked, LunaReranker } from './luna.mjs';
 import { prepareVideoIndex, currentVideoIndex, releaseVideoSource, videoSourceIdentity } from './video-index.mjs';
 import { mediaDescriptor } from './preview.mjs';
+
+const policyReason = kind => kind === 'image' ? 'foundry_image_content_policy'
+  : kind === 'video' ? 'foundry_video_content_policy' : null;
+
+export function isMediaPolicyBlocked(entry, hash, kind = 'image') {
+  const reason = policyReason(kind);
+  return !!reason && entry?.sourceHash === hash && entry.reason === reason;
+}
+
+const policyKind = record => record.media.sourceMode === 'yuque_article' ? 'yuque_article' : record.media.kind;
 
 export function mediaPoints(record, createdAt) {
   if (!record || !/^[A-Za-z0-9:_-]{1,250}$/.test(record.id) || typeof record.text !== "string"
@@ -124,9 +134,11 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   const pending = [];
   const jobs = [];
   const sourceHash = record => contentHash(JSON.stringify(record));
-  const isQuarantined = (id, hash) => manifest.policyBlocked[id]?.sourceHash === hash
-    && manifest.policyBlocked[id]?.reason === 'foundry_image_content_policy';
+  const isQuarantined = (id, hash, kind) => isMediaPolicyBlocked(manifest.policyBlocked[id], hash, kind);
   const quarantined = new Set();
+  for (const record of snapshot.records) {
+    if (isQuarantined(record.id, sourceHash(record), policyKind(record))) quarantined.add(record.id);
+  }
   const allPoints = snapshot.records.flatMap(record => mediaPoints(record, snapshot.createdAt));
   const recordByPoint = new Map(snapshot.records.flatMap(record =>
     mediaPoints(record, snapshot.createdAt).map(point => [point.id, record.id])));
@@ -138,6 +150,8 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   };
   const videoPoints = new Map();
   for (const point of allPoints.filter(p => p.payload.media.kind === 'video' && p.payload.media.sourceMode !== 'yuque_article')) {
+    const recordId = recordByPoint.get(point.id);
+    if (quarantined.has(recordId) || ingestionFailures.has(recordId)) continue;
     try {
       if (typeof videoIndexer !== 'function') throw new Error('Video ingestion indexer is required');
       const labels = await readVisualTagRecord(point.id, visualTagsDirectory);
@@ -145,21 +159,24 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
       const prepared = await videoIndexer(point);
       if (!currentVideoIndex(prepared.payload)) throw new Error('Video ingestion returned no current index');
       videoPoints.set(point.id, prepared);
-    } catch (error) { failRecord(point, error); }
+    } catch (error) {
+      if (error instanceof LunaVideoPolicyBlocked) quarantined.add(recordId);
+      else failRecord(point, error);
+    }
   }
-  const reviews = new Map(await Promise.all(allPoints.map(async point => {
+  const eligiblePoints = allPoints.filter(point => !quarantined.has(recordByPoint.get(point.id)));
+  // A blocked segment never becomes a searchable point, but cannot erase
+  // source-wide restrictions (e.g. unreviewed exclusivity or known subtitles).
+  const blockedVideoEvidence = allPoints.filter(point => point.payload.media.kind === 'video'
+    && quarantined.has(recordByPoint.get(point.id)) && !videoPoints.has(point.id));
+  const reviews = new Map(await Promise.all(eligiblePoints.map(async point => {
     try { return [point.id, await readUsageReview(point)]; }
     catch (error) { failRecord(point, error); return [point.id, undefined]; }
   })));
-  const policies = new Map(applyFileUsagePolicies(allPoints, reviews).map(point => [point.id, point.payload.media.usage]));
+  const policies = new Map(applyFileUsagePolicies(eligiblePoints, reviews).map(point => [point.id, point.payload.media.usage]));
   let payloadUpdates = 0;
   for (const record of snapshot.records) {
-    if (ingestionFailures.has(record.id)) continue;
-    const hash = sourceHash(record);
-    if (record.media.kind === 'image' && isQuarantined(record.id, hash)) {
-      quarantined.add(record.id);
-      continue;
-    }
+    if (ingestionFailures.has(record.id) || quarantined.has(record.id)) continue;
     const points = mediaPoints(record, snapshot.createdAt);
     try {
       for (const point of points) {
@@ -184,7 +201,8 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
           Object.assign(point, indexed);
           if (review) point.payload.media.usageReview = review;
           point.text = point.payload.media.videoIndex.description;
-          const siblings = [...videoPoints.values()].filter(p => p.id !== point.id && p.payload.media?.fileToken === point.payload.media.fileToken);
+          const siblings = [...videoPoints.values(), ...blockedVideoEvidence]
+            .filter(p => p.id !== point.id && p.payload.media?.fileToken === point.payload.media.fileToken);
           point.payload = applyFileUsagePolicies([point, ...siblings], reviews)[0].payload;
         }
       }
@@ -223,10 +241,11 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
     const record = snapshot.records.find(row => row.id === id);
     const hash = sourceHash(record);
     const prior = manifest.records[id];
-    if (!isQuarantined(id, hash) || prior?.pointIds?.length) {
+    const kind = policyKind(record);
+    if (!isQuarantined(id, hash, kind) || prior?.pointIds?.length) {
       const pointIds = mediaPoints(record, snapshot.createdAt).map(p => p.id);
       await store.deleteIds([...new Set([...(prior?.pointIds ?? []), ...pointIds])]);
-      manifest.policyBlocked[id] = { sourceHash: hash, reason: 'foundry_image_content_policy', blockedAt: failedAt };
+      manifest.policyBlocked[id] = { sourceHash: hash, reason: policyReason(kind), blockedAt: failedAt };
     }
     delete manifest.records[id];
     delete manifest.failures[id];
@@ -254,7 +273,7 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   const policyBlockedSourceIds = snapshot.replacement
     ? snapshot.replacementRecords.filter(row => !retired.has(`media:${row.id}`) &&
       !manifest.failures[row.id] && !manifest.records[row.id] &&
-      isQuarantined(row.id, row.sourceHash)).map(row => `media:${row.id}`)
+      isQuarantined(row.id, row.sourceHash, row.kind)).map(row => `media:${row.id}`)
     : [...quarantined].map(id => `media:${id}`);
   const policyExcluded = new Set(policyBlockedSourceIds);
   const expected = snapshot.replacementRecords?.filter(row => !retired.has(`media:${row.id}`) &&

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { indexImage, currentImageIndex, needsImageIndex } from './image-index.mjs';
+import { openFeishuMedia } from './preview.mjs';
 import { mediaUsagePolicy } from './media-usage-policy.mjs';
 import { retrieveImages } from './image-retrieval.mjs';
 const payload = { content: '图片画面: 客房和床头牌', source_url: 'https://vcnnjnb870d6.feishu.cn/docx/abc',
@@ -9,6 +11,43 @@ const payload = { content: '图片画面: 客房和床头牌', source_url: 'http
 const bytes = Buffer.from([255, 216, 0, 128]);
 const options = text => ({ open: async () => new Response(bytes, { headers: { 'content-type': 'image/jpeg' } }),
   labeler: { config: { model: 'test' }, complete: async () => ({ output: { description: '客房双床与床头牌', text, face: false, prominentFace: false } }) } });
+
+test('oversized Feishu originals are reduced for indexing without raising the preview limit', async context => {
+  const original = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=3200x2400',
+    '-frames:v', '1', '-pix_fmt', 'rgb24', '-threads', '1', '-compression_level', '0',
+    '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'], { maxBuffer: 26 * 1024 ** 2, timeout: 15000 });
+  assert.ok(original.length > 20 * 1024 ** 2);
+  context.mock.method(globalThis, 'fetch', async () => new Response(original, { headers: {
+    'content-type': 'image/png', 'content-length': String(original.length),
+  } }));
+  const source = { accessToken: 'test', tokenExpiresAt: Infinity };
+  await assert.rejects(openFeishuMedia(source, { kind: 'image', type: 'medias', token: payload.media.fileToken }),
+    error => error.status === 413);
+  const next = await indexImage(payload, { source, labeler: { config: { model: 'test' },
+    complete: async body => {
+      const url = body.messages[1].content[0].image_url.url;
+      assert.match(url, /^data:image\/jpeg;base64,/);
+      const thumbnail = Buffer.from(url.split(',')[1], 'base64');
+      assert.ok(thumbnail.length > 0 && thumbnail.length < 2 * 1024 ** 2);
+      const dimensions = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height',
+        '-of', 'csv=p=0', '-i', 'pipe:0'], { input: thumbnail, encoding: 'utf8' }).trim();
+      assert.equal(dimensions, '1600,1200');
+      return { output: { description: '实际缩略图', text: 'clean', face: false, prominentFace: false } };
+    } } });
+  assert.equal(next.media.imageIndex.description, '实际缩略图');
+  assert.equal(next.media.imageIndex.contentHash, createHash('sha256').update(original).digest('hex'));
+});
+
+test('image indexing cancels a source that exceeds the hard byte limit without a content length', async () => {
+  const chunk = Buffer.alloc(8 * 1024 ** 2);
+  let cancelled = false;
+  const body = new ReadableStream({ pull: controller => controller.enqueue(chunk),
+    cancel: () => { cancelled = true; } });
+  await assert.rejects(indexImage(payload, { open: async () => new Response(body, {
+    headers: { 'content-type': 'image/png' },
+  }), labeler: { complete: () => assert.fail('Over-limit content reached the model') } }), /indexing source limit/);
+  assert.equal(cancelled, true);
+});
 test('versioned face evidence upgrades ambiguous legacy faces, not all indexed images', async () => {
   const next = await indexImage(payload, options('natural'));
   const legacy = face => ({ ...next, media: { ...next.media, imageIndex: { ...next.media.imageIndex, face, facePolicyVersion: undefined, prominentFace: undefined } } });

@@ -206,11 +206,13 @@ test('only the matching failed ingestion receipt lets processing proceed', async
   }
 });
 
-test('final receipt binds policy exclusions to exact image identities', async t => {
+test('final receipt binds policy exclusions to exact image or Feishu video identities', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-policy-receipt-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const file = path.join(root, 'snapshot.json');
-  const rows = ['image', 'image', 'pdf'].map((kind, i) => ({ id: kind + ':' + i, media: { kind } }));
+  const rows = ['image', 'image', 'pdf', 'video', 'video'].map((kind, i) => ({
+    id: kind + ':' + i, media: { kind, ...(i === 4 ? { sourceMode: 'yuque_article' } : {}), startSeconds: 0, endSeconds: 1 },
+  }));
   await fs.writeFile(file, JSON.stringify({ version: 1, replacement: true, records: rows }));
   const publish = bits => publishMedia(file, async batch => batch.replacement
     ? { replacement: true, policyBlocked: 1, policyBits: bits, retiredSourceIds: ['media:image:0'] }
@@ -219,5 +221,7 @@ test('final receipt binds policy exclusions to exact image identities', async t 
   assert.equal(result.finalized, true);
   assert.deepEqual(result.retiredSourceIds, ['media:image:0', 'media:image:1']);
   assert.deepEqual(result.policyBlockedSourceIds, ['media:image:1']);
-  await assert.rejects(publish('BA=='), /Nonimage/);
+  assert.deepEqual((await publish('CA==')).policyBlockedSourceIds, ['media:video:3']);
+  await assert.rejects(publish('BA=='), /Ineligible media/);
+  await assert.rejects(publish('EA=='), /Ineligible media/);
 });

@@ -4,6 +4,7 @@ import { pipeline } from "node:stream/promises";
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]);
 const VIDEO_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm"]);
 const LIMITS = { image: 20 * 1024 * 1024, video: 1024 * 1024 * 1024 };
+export const IMAGE_INDEX_SOURCE_LIMIT = 96 * 1024 * 1024;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 export function mediaDescriptor(source) {
@@ -26,7 +27,7 @@ function validateRange(range) {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || (match[1] && match[2] && start > end)) throw fail(416, "无效的视频读取范围");
 }
 
-export async function openFeishuMedia(source, descriptor, options = {}) {
+async function openMedia(source, descriptor, options, maxBytes, limitMessage) {
   validateRange(options.range);
   if (!source.accessToken || Date.now() >= source.tokenExpiresAt) await source.authenticate();
   const headers = { Authorization: "Bearer " + source.accessToken };
@@ -41,10 +42,21 @@ export async function openFeishuMedia(source, descriptor, options = {}) {
     throw fail(response.status === 416 ? 416 : response.status === 429 ? 429 : 502,
       "原始媒体暂时无法读取，请重试或打开飞书来源核实权限");
   }
-  if (Number(response.headers.get("content-length")) > LIMITS[descriptor.kind]) {
-    await response.body?.cancel(); throw fail(413, "媒体超过预览大小限制");
+  if (Number(response.headers.get("content-length")) > maxBytes) {
+    await response.body?.cancel(); throw fail(413, limitMessage);
   }
   return response;
+}
+
+export function openFeishuMedia(source, descriptor, options = {}) {
+  return openMedia(source, descriptor, options, LIMITS[descriptor.kind], "媒体超过预览大小限制");
+}
+
+// Only the indexing consumer may request the larger original. It independently
+// enforces the streaming limit and downscales before calling the vision model.
+export function openFeishuImageForIndex(source, descriptor) {
+  if (descriptor.kind !== 'image') throw new Error('Expected image indexing source');
+  return openMedia(source, descriptor, {}, IMAGE_INDEX_SOURCE_LIMIT, 'Image exceeds indexing source limit');
 }
 
 export async function streamPreview(options) {

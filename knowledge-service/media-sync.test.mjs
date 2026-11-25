@@ -6,9 +6,10 @@ import os from "node:os";
 import { assertMediaIngestionComplete, mediaPoints, releasePublishedVideoSources, syncMedia } from "./media-sync.mjs";
 import { contentHash } from './lib.mjs';
 import { visualEvidence } from './visual-tags.mjs';
+import { usageSourceHash } from './media-usage-policy.mjs';
 import { imageRevision } from './image-index.mjs';
-import { LunaImagePolicyBlocked } from './luna.mjs';
-import { releaseVideoSource, videoRevision, videoSourceIdentity } from './video-index.mjs';
+import { LunaImagePolicyBlocked, LunaReranker } from './luna.mjs';
+import { releaseVideoSource, videoFrameTimes, videoRevision, videoSourceIdentity } from './video-index.mjs';
 import { mediaDescriptor } from './preview.mjs';
 import { backfillVideos } from './backfill-video-index.mjs';
 const imageIndexer = async point => ({ ...point, payload: { ...point.payload, media: { ...point.payload.media,
@@ -216,6 +217,63 @@ test('replacement finalization checks all hashes and points before deleting only
   assert.equal(result.removedRecords, 1);
   assert.ok(points.has('unrelated-product')); assert.ok(points.has(id)); assert.equal(points.size, 2);
   assert.equal((await syncMedia({ ...options, snapshot: final })).removedRecords, 0);
+});
+
+test('Foundry-blocked video segments do not suppress a sibling or hide retryable failures', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'video-policy-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const make = i => ({ ...record, id: 'base:video:file:' + i, text: '真实客房画面',
+    media: { kind: 'video', fileToken: 'abcdefghijklmnop', startSeconds: i, endSeconds: i + 1 },
+    sourceUrl: 'https://vcnnjnb870d6.feishu.cn/file/abcdefghijklmnop' });
+  const [blocked, sibling, retryable] = [0, 1, 2].map(make);
+  const points = new Map();
+  const luna = new LunaReranker({ url: 'https://luna.test/chat', model: 'test' });
+  let blockedCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    blockedCalls++;
+    return Response.json({ error: { code: 'content_policy_violation' } }, { status: 400 });
+  });
+  const base = { version: 1, createdAt: '2026-10-19T00:00:00Z' };
+  const options = { manifestFile: path.join(root, 'manifest.json'), visualTagsDirectory: root,
+    videoIndexer: async point => {
+      const { payload } = point;
+      if (payload.media.startSeconds === 0 && !point.text.includes('新版本')) await luna.complete({}, 'video_ingestion');
+      if (payload.media.startSeconds === 2) throw new Error('Luna rerank upstream HTTP 400');
+      payload.media = { ...payload.media, videoIndex: { version: 1, sourceRevision: videoRevision(payload),
+        contentHash: 'a'.repeat(64), description: '真实客房画面', text: 'clean', face: false,
+        evidenceSource: 'original-video-frames', frames: videoFrameTimes(payload.media).map(time => ({
+          time, description: '真实客房画面', text: 'clean', face: false, tags: ['客房'],
+        })) } };
+      if (payload.media.startSeconds === 1) payload.media.usageReview = {
+        version: 1, sourceHash: usageSourceHash(payload), exclusive: false, reason: '单独复核无基地标志',
+      };
+      return point;
+    },
+    store: { config: { collection: 'test' }, async ensureCollection() {},
+      async upsert(rows) { rows.forEach(row => points.set(row.id, row)); },
+      async deleteIds(ids) { ids.forEach(id => points.delete(id)); },
+      async api(route, request) { return { result: JSON.parse(request.body).ids.map(id => points.get(id)).filter(Boolean) }; } },
+    models: { async embed(texts) { return texts.map(() => [0.1]); } },
+  };
+  const batch = records => syncMedia({ ...options, snapshot: { ...base, records, partial: true } });
+  const final = records => syncMedia({ ...options, snapshot: { ...base, records: [], replacement: true,
+    replacementRecords: records.map(r => ({ id: r.id, kind: r.media.kind, sourceHash: contentHash(JSON.stringify(r)) })) } });
+  const result = await batch([blocked, sibling]);
+  assert.deepEqual(result.failedRecords, []);
+  assert.equal(result.policyBlocked, 1);
+  assert.deepEqual([...points.values()].map(point => point.payload.source_id), ['media:' + sibling.id]);
+  assert.equal([...points.values()][0].payload.media.usage.exclusive, true);
+  const retryResult = await batch([blocked, sibling, retryable]);
+  assert.deepEqual(retryResult.failedRecords, [retryable.id]);
+  assert.equal((await batch([blocked])).policyBlocked, 1);
+  assert.equal(blockedCalls, 1);
+  await assert.rejects(final([blocked, sibling, retryable]), /outdated/);
+  const revised = { ...blocked, text: '新版本' };
+  await assert.rejects(final([revised, sibling]), /outdated/);
+  assert.equal((await final([blocked, sibling])).policyBits, 'AQ==');
+  await batch([revised]);
+  assert.equal((await final([revised, sibling])).policyBlocked, 0);
+  assert.equal(points.size, 2);
 });
 
 test('finalization names exact previously retired identities rather than pretending they were published', async t => {
