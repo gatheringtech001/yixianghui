@@ -177,7 +177,7 @@
           <image-upload v-model="form.goodsImages" />
         </el-form-item>
         <el-form-item label="商品简介" prop="description">
-          <el-input v-model="form.description" type="textarea" :placeholder="isEducationGoods ? '一句话介绍这门课，不重复写时间、地点和人数' : '请输入内容'" />
+          <el-input v-model="form.description" type="textarea" :placeholder="isEducationGoods ? '一句话介绍这门课' : '请输入内容'" />
         </el-form-item>
         <el-form-item label="商品标签" prop="tags">
           <el-input v-model="form.tags" type="textarea" placeholder="请输入内容" />
