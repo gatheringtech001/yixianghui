@@ -4,25 +4,29 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
+import { isNewPublication, publicationIssues } from '../src/utils/listing-operations.mjs'
 
 const source = readFileSync(new URL('../src/views/system/app_goods/index.vue', import.meta.url), 'utf8')
 const { template, script } = compiler.parseComponent(source)
+const writes = []
 const context = {
+  publicationIssues,
+  addApp_goods: async payload => { writes.push(['add', payload]) },
+  updateApp_goods: async payload => { writes.push(['edit', payload]) },
   Treeselect: {}, ListingPreview: {}, EducationSignupStatus: {}, publicationLabel: () => '',
   getApp_goods: async () => ({ data: {
     goodsId: 7, goodsName: '原商品', goodsType: 'education', status: '0',
     features: [{ sectionId: 'course_content', sectionName: '课程内容', content: '<p>原内容</p>' }],
     educationExt: { lessonCount: 6 }, optionList: []
   } }),
-  isNewPublication: () => false
+  isNewPublication
 }
 const options = script.content.replace(/^import .*$/gm, '').replace('export default', 'module.exports =')
-const { data, methods, watch } = vm.runInNewContext(options, { ...context, module: {} })
+const { data, computed, methods, watch } = vm.runInNewContext(options, { ...context, module: {} })
 
 function editor() {
-  return new Vue({ data, watch, methods: { ...methods,
-    resetForm() {}, getCategoryTreeselect() {}, getDeptTreeselect() {},
-    ensureEducationCopy: () => true
+  return new Vue({ data, computed, watch, methods: { ...methods,
+    resetForm() {}, getCategoryTreeselect() {}, getDeptTreeselect() {}, getList() {}
   } })
 }
 
@@ -123,5 +127,39 @@ test('saving from the prompt uses existing validation/preview and never closes t
   page.requestEditorClose()
   assert.equal(page.closePromptVisible, false)
   assert.equal(page.open, true)
+  page.$destroy()
+})
+
+
+test('repeated course copy goes through preview and reaches both save paths unchanged', async () => {
+  const page = editor()
+  const copy = '<p>上课时间：周一9:15；本课程仅用于验证重复文案的保存。</p>'
+  const warnings = []
+  page.$message = { warning: message => warnings.push(message) }
+  page.$modal = { msgSuccess() {} }
+  page.$refs.form = { validate: callback => callback(true) }
+  for (const [action, goodsId, status] of [['add', null, '0'], ['edit', 7, '1']]) {
+    page.form = {
+      goodsId, status, goodsType: 'education', goodsName: '测试课程',
+      goodsCover: '/cover.jpg', deptId: 105, categoryId: 63, price: 250, stock: 5,
+      content: copy, description: '上课时间：周一9:15', features: { course_content: copy },
+      educationExt: { courseTime: '周一9:15' }
+    }
+    page.initialPublicationStatus = '0'
+    page.featureTabs = [{ key: 'course_content', label: '课程内容' }]
+    page.preparePreview()
+    assert.equal(page.previewVisible, true, 'repeated copy must not block preview')
+    assert.equal(page.previewConfirmable, true)
+    assert.equal(page.previewSections.filter(section => section.content === copy).length, 2)
+    page.commitForm()
+    const [savedAction, payload] = writes.at(-1)
+    assert.equal(savedAction, action)
+    assert.equal(payload.content, copy)
+    assert.equal(payload.description, page.form.description)
+    assert.equal(payload.features[0].content, copy)
+    assert.equal(payload.educationExt.courseTime, page.form.educationExt.courseTime)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.deepEqual(warnings, [])
   page.$destroy()
 })

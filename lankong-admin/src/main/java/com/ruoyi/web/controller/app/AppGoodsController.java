@@ -194,8 +194,6 @@ public class AppGoodsController extends BaseController
 
     {
 
-        EducationCopyPolicy.validate(appGoods);
-
         return toAjax(appGoodsService.insertAppGoods(appGoods));
 
     }
@@ -219,8 +217,6 @@ public class AppGoodsController extends BaseController
     public AjaxResult edit(@RequestBody AppGoods appGoods)
 
     {
-
-        EducationCopyPolicy.validate(appGoods);
 
         return toAjax(appGoodsService.updateAppGoods(appGoods));
 
