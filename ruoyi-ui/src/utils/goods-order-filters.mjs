@@ -13,10 +13,17 @@ export function orderServices(categories = []) {
   })
 }
 
+export function orderEducationSubjects(categories, entries = orderServices(categories)) {
+  const rootId = entries.find(entry => entry.scope === 'education')?.categoryId
+  if (rootId == null) return []
+  return categories.filter(node => String(node.parentId) === String(rootId) && String(node.status) === '1')
+}
+
 export function goodsOrderQuery(query, scope = 'all', entries = []) {
   const entry = entries.find(item => item.scope === scope && !item.route)
   // Missing mappings fail closed; clearing a subcategory means this business, never all orders.
-  const categoryId = scope === 'all' ? query.categoryId : (entry?.categoryId == null ? -1 : (query.categoryId ?? entry.categoryId))
+  const selectedCategory = query.categoryId === '' ? null : query.categoryId
+  const categoryId = scope === 'all' ? selectedCategory : (entry?.categoryId == null ? -1 : (selectedCategory ?? entry.categoryId))
   const { createdRange, ...filters } = query
   if (typeof filters.goodsName === 'string') filters.goodsName = filters.goodsName.trim() || null
   const [createdFrom, createdThrough] = Array.isArray(createdRange) ? createdRange : []

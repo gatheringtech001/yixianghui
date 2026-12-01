@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { goodsOrderQuery, resetGoodsOrderQuery, orderServices, orderBusinessLabel } from '../src/utils/goods-order-filters.mjs'
+import { goodsOrderQuery, resetGoodsOrderQuery, orderServices, orderEducationSubjects, orderBusinessLabel } from '../src/utils/goods-order-filters.mjs'
 import { exportQuery } from '../src/utils/guanjia.mjs'
 const categories = [
   { categoryId: 25, parentId: 0, categoryName: '全国旅居', status: '1' },
@@ -76,4 +76,29 @@ test('product keyword is trimmed, combined with date and included for export; cl
   assert.equal(resetGoodsOrderQuery(query).goodsName, null)
   assert.ok(!goodsOrderQuery({ goodsName: '   ' }).goodsName)
   assert.match(view, /label="商品关键词"[^>]*prop="goodsName"[\s\S]*?v-model="queryParams.goodsName"[^>]*@keyup.enter.native="handleQuery"/)
+})
+
+test('education subjects match enabled direct course categories in catalog order', () => {
+  const calligraphy = { categoryId: 59, parentId: '58', categoryName: '书画艺术', status: 1 }
+  const life = categories.find(item => item.categoryId === 63)
+  const rows = [
+    { categoryId: 90, parentId: 25, categoryName: '旅居', status: '1' },
+    ...categories,
+    { categoryId: 91, parentId: 63, categoryName: '下级课程', status: '1' },
+    { categoryId: 92, parentId: 58, categoryName: '停用科目', status: '0' },
+    calligraphy
+  ]
+  assert.deepEqual(orderEducationSubjects(rows, entries), [life, calligraphy])
+  assert.deepEqual(orderEducationSubjects(rows, orderServices([])), [])
+})
+
+test('education subject is scoped to its tab and clearing restores all education orders', () => {
+  const view = readFileSync(new URL('../src/views/system/app_goods_order/index.vue', import.meta.url), 'utf8')
+  assert.match(view, /v-if="orderScope === 'education'" label="科目"[\s\S]*?<el-select v-model="queryParams.categoryId"[^>]*clearable[^>]*@change="handleQuery"[\s\S]*?v-for="subject in educationSubjects"[\s\S]*?:value="subject.categoryId"/)
+  assert.match(view, /v-else label="商品分类" prop="categoryId"/)
+  const query = { pageNum: 2, categoryId: 63, goodsName: '测试', payStatus: '0' }
+  assert.equal(exportQuery(goodsOrderQuery(query, 'education', entries)).categoryId, 63)
+  assert.equal(goodsOrderQuery({ ...query, categoryId: '' }, 'education', entries).categoryId, 58)
+  assert.equal(goodsOrderQuery(resetGoodsOrderQuery(query), 'education', entries).categoryId, 58)
+  assert.equal(goodsOrderQuery(resetGoodsOrderQuery(query), 'hotel', entries).categoryId, 25)
 })

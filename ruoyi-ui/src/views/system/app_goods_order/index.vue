@@ -30,7 +30,14 @@
           @keyup.enter.native="handleQuery"
         />
       </el-form-item>
-      <el-form-item label="商品分类" prop="categoryId">
+      <el-form-item v-if="orderScope === 'education'" label="科目" prop="categoryId">
+        <el-select v-model="queryParams.categoryId" placeholder="全部科目" class="order-category-select"
+                   clearable @change="handleQuery">
+          <el-option v-for="subject in educationSubjects" :key="subject.categoryId"
+                     :label="subject.categoryName" :value="subject.categoryId" />
+        </el-select>
+      </el-form-item>
+      <el-form-item v-else label="商品分类" prop="categoryId">
         <treeselect v-model="queryParams.categoryId" :options="scopedCategoryOptions" :normalizer="normalizeCategory"
                     placeholder="全部分类" class="order-category-select" @input="handleQuery" />
       </el-form-item>
@@ -663,7 +670,7 @@
 import Treeselect from '@riophae/vue-treeselect'
 import '@riophae/vue-treeselect/dist/vue-treeselect.css'
 import { listApp_goods_category } from '@/api/system/app_goods_category'
-import { goodsOrderQuery, resetGoodsOrderQuery, orderServices, orderBusinessLabel, orderContactLine } from '@/utils/goods-order-filters.mjs'
+import { goodsOrderQuery, resetGoodsOrderQuery, orderServices, orderEducationSubjects, orderBusinessLabel, orderContactLine } from '@/utils/goods-order-filters.mjs'
 import { exportQuery } from '@/utils/guanjia.mjs'
 import { listApp_goods_order, getApp_goods_order, delApp_goods_order, addApp_goods_order, updateApp_goods_order, updateTravelStatus } from "@/api/system/app_goods_order";
 export default {
@@ -776,6 +783,7 @@ export default {
   },
   computed: {
     serviceEntries() { return orderServices(this.categoryRows) },
+    educationSubjects() { return orderEducationSubjects(this.categoryRows, this.serviceEntries) },
     detailContacts() { return this.orderDetail ? orderContactLine(this.orderDetail) : [] },
     scopedCategoryOptions() {
       const entries = this.serviceEntries.filter(entry => !entry.route && (this.orderScope === 'all' || entry.scope === this.orderScope))
