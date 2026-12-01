@@ -1,7 +1,7 @@
 // Match shop-mnp/pages/classify/classify.vue, not the legacy goods_type dictionary.
 const services = [
   { scope: 'hotel', label: '全国旅居', names: ['全国旅居'] },
-  { scope: 'activity', label: '聚会活动', names: ['聚会活动'], route: '/activity/app_activity_order' },
+  { scope: 'activity', label: '聚会活动', names: ['聚会活动'], activity: true },
   { scope: 'education', label: '芳华学院', names: ['老年教育'] },
   { scope: 'retail', label: '云南好物', names: ['云南好物', '云野好物'] }
 ]
@@ -20,27 +20,29 @@ export function orderEducationSubjects(categories, entries = orderServices(categ
 }
 
 export function goodsOrderQuery(query, scope = 'all', entries = []) {
-  const entry = entries.find(item => item.scope === scope && !item.route)
+  const entry = entries.find(item => item.scope === scope && !item.activity)
   // Missing mappings fail closed; clearing a subcategory means this business, never all orders.
   const selectedCategory = query.categoryId === '' ? null : query.categoryId
-  const categoryId = scope === 'all' ? selectedCategory : (entry?.categoryId == null ? -1 : (selectedCategory ?? entry.categoryId))
+  const categoryId = scope === 'activity' ? null : scope === 'all' ? selectedCategory : (entry?.categoryId == null ? -1 : (selectedCategory ?? entry.categoryId))
   const { createdRange, ...filters } = query
   if (typeof filters.goodsName === 'string') filters.goodsName = filters.goodsName.trim() || null
   const [createdFrom, createdThrough] = Array.isArray(createdRange) ? createdRange : []
-  if (scope === 'all' && createdFrom && createdThrough) {
+  if ((scope === 'all' || scope === 'activity') && createdFrom && createdThrough) {
     filters.params = { ...filters.params, createdFrom, createdThrough }
   }
+  if (scope === 'activity') filters.activityOnly = true
   return { ...filters, businessType: null, goodsType: null, categoryId }
 }
 
 export function orderBusinessLabel(row, categories = [], entries = orderServices(categories)) {
+  if (row.orderSource === 'activity') return '聚会活动'
   let node = categories.find(item => String(item.categoryId) === String(row.categoryId))
   const seen = new Set()
   while (node && Number(node.parentId) !== 0 && !seen.has(String(node.categoryId))) {
     seen.add(String(node.categoryId))
     node = categories.find(item => String(item.categoryId) === String(node.parentId))
   }
-  const entry = node && entries.find(item => !item.route && String(item.categoryId) === String(node.categoryId))
+  const entry = node && entries.find(item => !item.activity && String(item.categoryId) === String(node.categoryId))
   return entry?.label || (row.categoryId == null ? '未分类' : '其他商品')
 }
 

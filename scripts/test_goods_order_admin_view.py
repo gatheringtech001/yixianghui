@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression checks for the split goods-order administration view."""
+"""Regression checks for the native admin orders view."""
 
 from pathlib import Path
 import unittest
@@ -24,9 +24,10 @@ class GoodsOrderAdminViewTest(unittest.TestCase):
         self.assertIn("this.handleTree(this.categoryRows, 'categoryId', 'parentId')", source)
         self.assertIn('label="商品分类"', source)
         self.assertNotIn('dict.type.goods_type', source)
-        self.assertIn('this.$router.push(entry.route)', source)
+        self.assertNotIn('this.$router.push(entry.route)', source)
+        self.assertIn('listCombinedOrders', source)
         self.assertIn("orderScope: 'all'", source)
-        self.assertEqual(source.count('exportQuery(goodsOrderQuery(this.queryParams, this.orderScope, this.serviceEntries))'), 2)
+        self.assertEqual(source.count('exportQuery(goodsOrderQuery(this.queryParams, this.orderScope, this.serviceEntries))'), 1)
         self.assertIn('if (request !== this.listRequest) return', source)
 
     def test_backend_filters_the_two_business_types(self):

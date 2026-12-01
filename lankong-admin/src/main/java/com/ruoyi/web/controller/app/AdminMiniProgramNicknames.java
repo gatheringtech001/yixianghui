@@ -67,11 +67,16 @@ public class AdminMiniProgramNicknames
 
     Row<AppGoodsOrder> goodsOrderDetail(AppGoodsOrder order)
     {
+        return detailWithAccount(order, AppGoodsOrder::getUserId);
+    }
+
+    <T> Row<T> detailWithAccount(T order, Function<T, Long> linkedUserId)
+    {
         if (order == null)
         {
             return null;
         }
-        Long id = order.getUserId();
+        Long id = linkedUserId.apply(order);
         SysUser account = id != null && id > 0 ? users.selectUserById(id) : null;
         if (account == null || !"0".equals(account.getDelFlag()))
         {

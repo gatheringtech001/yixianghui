@@ -87,7 +87,8 @@ public class AppOrderRosterExportController {
         GoodsOrderExport.RosterRow row = new GoodsOrderExport.RosterRow();
         GoodsOrderExport.Contact contact = GoodsOrderExport.Contact.forOrder(order, linked);
         row.orderNo = order.getOrderNo();
-        row.business = "education".equals(order.getGoodsType()) ? "课程" : "hotel".equals(order.getGoodsType()) || order.getTravelStatus() != null ? "旅居" : "商品";
+        row.business = GoodsOrderExport.isActivity(order) ? "聚会活动" : "education".equals(order.getGoodsType())
+                ? "课程" : "hotel".equals(order.getGoodsType()) || order.getTravelStatus() != null ? "旅居" : "商品";
         row.item = GoodsOrderExport.item(order);
         row.nickname = contact.nickname;
         row.orderContact = contact.name;

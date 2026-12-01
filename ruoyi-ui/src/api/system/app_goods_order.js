@@ -9,6 +9,14 @@ export function listApp_goods_order(query) {
   })
 }
 
+export function listCombinedOrders(query) {
+  return request({
+    url: '/system/app_goods_order/combined/list',
+    method: 'get',
+    params: query
+  })
+}
+
 // 查询商品订单详细
 export function getApp_goods_order(orderId) {
   return request({

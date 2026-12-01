@@ -2,6 +2,7 @@ package com.ruoyi.web.controller.app;
 
 import com.ruoyi.common.annotation.Excel;
 import com.ruoyi.common.utils.poi.ExcelUtil;
+import com.ruoyi.system.domain.AdminOrderListRow;
 import com.ruoyi.system.domain.AppGoodsOrder;
 import com.ruoyi.system.domain.AppUserAddress;
 import java.util.ArrayList;
@@ -11,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.beans.BeanUtils;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -33,6 +35,12 @@ class GoodsOrderExport {
             + "left join app_supplier_order s on s.order_id = o.order_id and s.user_id = o.user_id "
             + "where o.order_id in (:orderIds)";
 
+    private static final String ACTIVITY_CONTACTS_SQL =
+            "select o.order_id, u.nick_name, u.phonenumber, null as address_name, null as address_phone "
+            + "from app_activity_order o "
+            + "left join sys_user u on u.user_id = o.user_id and u.del_flag = '0' "
+            + "where o.order_id in (:orderIds)";
+
     private final NamedParameterJdbcTemplate jdbc;
 
     GoodsOrderExport(JdbcTemplate jdbc) {
@@ -40,12 +48,16 @@ class GoodsOrderExport {
     }
 
     Map<Long, Contact> contacts(List<AppGoodsOrder> orders) {
+        return contacts(orders, CONTACTS_SQL);
+    }
+
+    private Map<Long, Contact> contacts(List<? extends AppGoodsOrder> orders, String sql) {
         List<Long> ids = orders.stream().map(AppGoodsOrder::getOrderId)
                 .filter(Objects::nonNull).filter(id -> id > 0).distinct().collect(Collectors.toList());
         Map<Long, Contact> result = new HashMap<>();
         for (int i = 0; i < ids.size(); i += BATCH_SIZE) {
             List<Long> batch = ids.subList(i, Math.min(i + BATCH_SIZE, ids.size()));
-            jdbc.query(CONTACTS_SQL, Collections.singletonMap("orderIds", batch), rs -> {
+            jdbc.query(sql, Collections.singletonMap("orderIds", batch), rs -> {
                 result.put(rs.getLong("order_id"), new Contact(
                         AdminMiniProgramNicknames.recordedNickname(rs.getString("nick_name")),
                         rs.getString("phonenumber"), rs.getString("address_name"), rs.getString("address_phone")));
@@ -54,14 +66,30 @@ class GoodsOrderExport {
         return result;
     }
 
-    List<FullRow> fullRows(List<AppGoodsOrder> orders) {
-        Map<Long, Contact> contacts = contacts(orders);
+    static boolean isActivity(AppGoodsOrder order) {
+        return order instanceof AdminOrderListRow && "activity".equals(((AdminOrderListRow) order).getOrderSource());
+    }
+
+    Function<AppGoodsOrder, Contact> contactsBySource(List<? extends AppGoodsOrder> orders) {
+        List<AppGoodsOrder> goods = new ArrayList<>();
+        List<AppGoodsOrder> activities = new ArrayList<>();
+        for (AppGoodsOrder order : orders) {
+            (isActivity(order) ? activities : goods).add(order);
+        }
+        Map<Long, Contact> goodsContacts = contacts(goods);
+        Map<Long, Contact> activityContacts = contacts(activities, ACTIVITY_CONTACTS_SQL);
+        return order -> (isActivity(order) ? activityContacts : goodsContacts).get(order.getOrderId());
+    }
+
+    List<FullRow> fullRows(List<? extends AppGoodsOrder> orders) {
+        Function<AppGoodsOrder, Contact> contacts = contactsBySource(orders);
         List<FullRow> rows = new ArrayList<>(orders.size());
         for (AppGoodsOrder order : orders) {
-            Contact contact = Contact.forOrder(order, contacts.get(order.getOrderId()));
+            Contact contact = Contact.forOrder(order, contacts.apply(order));
             FullRow row = new FullRow();
             BeanUtils.copyProperties(order, row);
             row.item = item(order);
+            row.source = isActivity(order) ? "聚会活动" : "商品订单";
             row.nickname = contact.nickname;
             row.orderContact = contact.name;
             row.orderPhone = contact.phone;
@@ -132,6 +160,7 @@ class GoodsOrderExport {
 
     public static class FullRow extends AppGoodsOrder {
         @Excel(name = "商品名称", width = 40, sort = 1) public String item;
+        @Excel(name = "业务来源", width = 18, sort = 6) public String source;
         @Excel(name = "小程序昵称", width = 24, sort = 2) public String nickname;
         @Excel(name = "联系人姓名", width = 22, sort = 3) public String orderContact;
         @Excel(name = "联系人电话", width = 22, sort = 4) public String orderPhone;

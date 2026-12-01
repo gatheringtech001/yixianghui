@@ -1,7 +1,7 @@
 <template>
   <div class="app-container goods-orders-page">
     <el-tabs v-model="orderScope" @tab-click="handleOrderScopeChange">
-      <el-tab-pane label="全部商品订单" name="all" />
+      <el-tab-pane label="全部订单" name="all" />
       <el-tab-pane v-for="entry in serviceEntries" :key="entry.scope" :label="entry.label" :name="entry.scope" />
     </el-tabs>
 
@@ -37,12 +37,12 @@
                      :label="subject.categoryName" :value="subject.categoryId" />
         </el-select>
       </el-form-item>
-      <el-form-item v-else label="商品分类" prop="categoryId">
+      <el-form-item v-else-if="orderScope !== 'activity'" label="商品分类" prop="categoryId">
         <treeselect v-model="queryParams.categoryId" :options="scopedCategoryOptions" :normalizer="normalizeCategory"
                     placeholder="全部分类" class="order-category-select" @input="handleQuery" />
       </el-form-item>
-      <el-form-item label="商品关键词" prop="goodsName">
-        <el-input v-model="queryParams.goodsName" placeholder="输入商品名称关键词" clearable
+      <el-form-item label="关键词" prop="goodsName">
+        <el-input v-model="queryParams.goodsName" :placeholder="orderScope === 'activity' ? '输入活动名称' : orderScope === 'all' ? '输入商品或活动名称' : '输入商品名称'" clearable
                   @clear="handleQuery" @keyup.enter.native="handleQuery" />
       </el-form-item>
       <el-form-item label="订单号" prop="orderNo">
@@ -53,7 +53,7 @@
           @keyup.enter.native="handleQuery"
         />
       </el-form-item>
-      <el-form-item v-if="orderScope === 'all'" label="筛选日期" prop="createdRange">
+      <el-form-item v-if="orderScope === 'all' || orderScope === 'activity'" label="筛选日期" prop="createdRange">
         <el-date-picker v-model="queryParams.createdRange" type="daterange" value-format="yyyy-MM-dd"
                         class="order-date-select" unlink-panels range-separator="至"
                         start-placeholder="下单开始日期" end-placeholder="下单结束日期" @change="handleQuery" />
@@ -225,7 +225,7 @@
 <!--          />-->
 <!--        </el-select>-->
 <!--      </el-form-item>-->
-      <el-form-item v-if="orderScope !== 'hotel'" label="是否已评论" prop="isComment">
+      <el-form-item v-if="orderScope !== 'hotel' && orderScope !== 'activity'" label="是否已评论" prop="isComment">
         <el-select v-model="queryParams.isComment" placeholder="请选择是否已评论" clearable>
           <el-option
             v-for="dict in dict.type.common_is_not"
@@ -235,7 +235,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="orderScope !== 'hotel'" label="是否申请取消" prop="isApplyCancel">
+      <el-form-item v-if="orderScope !== 'hotel' && orderScope !== 'activity'" label="是否申请取消" prop="isApplyCancel">
         <el-select v-model="queryParams.isApplyCancel" placeholder="请选择是否申请取消" clearable>
           <el-option
             v-for="dict in dict.type.common_is_not"
@@ -245,7 +245,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="orderScope !== 'hotel'" label="商户是否已结算" prop="isCash">
+      <el-form-item v-if="orderScope !== 'hotel' && orderScope !== 'activity'" label="商户是否已结算" prop="isCash">
         <el-select v-model="queryParams.isCash" placeholder="请选择商户是否已结算" clearable>
           <el-option
             v-for="dict in dict.type.common_is_not"
@@ -282,8 +282,8 @@
     </el-form>
 
     <el-row :gutter="10" class="mb8">
-      <el-col :span="1.5"><el-button type="warning" plain icon="el-icon-download" size="mini" v-hasPermi="['system:app_goods_order:export']" @click="handleRosterExport">导出名单</el-button></el-col>
-      <el-col :span="1.5">
+      <el-col v-if="canExport" :span="1.5"><el-button type="warning" plain icon="el-icon-download" size="mini" @click="handleRosterExport">{{ goodsOnlyExport ? '导出商品名单' : '导出名单' }}</el-button></el-col>
+      <el-col v-if="orderScope !== 'activity'" :span="1.5">
         <el-button
           type="primary"
           plain
@@ -293,7 +293,7 @@
           v-hasPermi="['system:app_goods_order:add']"
         >新增</el-button>
       </el-col>
-      <el-col :span="1.5">
+      <el-col v-if="orderScope !== 'activity'" :span="1.5">
         <el-button
           type="success"
           plain
@@ -304,7 +304,7 @@
           v-hasPermi="['system:app_goods_order:edit']"
         >修改</el-button>
       </el-col>
-      <el-col :span="1.5">
+      <el-col v-if="orderScope !== 'activity'" :span="1.5">
         <el-button
           type="danger"
           plain
@@ -315,15 +315,9 @@
           v-hasPermi="['system:app_goods_order:remove']"
         >删除</el-button>
       </el-col>
-      <el-col :span="1.5">
-        <el-button
-          type="warning"
-          plain
-          icon="el-icon-download"
-          size="mini"
-          @click="handleExport"
-          v-hasPermi="['system:app_goods_order:export']"
-        >导出</el-button>
+      <el-col v-if="canExport" :span="1.5">
+        <el-button type="warning" plain icon="el-icon-download" size="mini"
+                   @click="handleExport">{{ goodsOnlyExport ? '导出商品订单' : '导出' }}</el-button>
       </el-col>
       <right-toolbar :showSearch.sync="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
@@ -333,11 +327,12 @@
       v-loading="loading"
       v-el-table-column-resize
       :data="app_goods_orderList"
+      :row-key="orderRowKey"
       :fit="true"
       style="width: 100%;min-width: 400px"
       @selection-change="handleSelectionChange"
     >
-      <el-table-column type="selection" width="55" align="center" fixed="left" />
+      <el-table-column v-if="orderScope !== 'activity'" type="selection" :selectable="canSelectGoodsOrder" width="55" align="center" fixed="left" />
       <el-table-column v-if="orderScope !== 'hotel'" label="所属分站" align="center" prop="deptName" fixed="left" min-width="120" show-overflow-tooltip />
       <el-table-column :label="orderScope === 'hotel' ? '订单编号' : '订单号'" align="center" fixed="left" min-width="180" show-overflow-tooltip>
         <template slot-scope="scope">{{ scope.row.feishuOrderNo || scope.row.orderNo }}</template>
@@ -348,11 +343,11 @@
       <el-table-column v-if="orderScope === 'hotel' || orderScope === 'all'" label="来源" align="center" prop="orderOrigin" min-width="90">
         <template slot-scope="scope">
           <el-tag size="small" :type="scope.row.orderOrigin === 'feishu_history' ? 'warning' : 'success'">
-            {{ scope.row.orderOrigin === 'feishu_history' ? '飞书历史' : '小程序' }}
+            {{ isActivityOrder(scope.row) ? '活动报名' : scope.row.orderOrigin === 'feishu_history' ? '飞书历史' : '小程序' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column :label="orderScope === 'hotel' ? '旅居基地' : '商品'" align="center" min-width="170" show-overflow-tooltip>
+      <el-table-column :label="orderScope === 'hotel' ? '旅居基地' : orderScope === 'activity' ? '活动' : orderScope === 'all' ? '商品 / 活动' : '商品'" align="center" min-width="170" show-overflow-tooltip>
         <template slot-scope="scope">
           <span>{{ scope.row.travelBaseName || scope.row.goodsName || '—' }}</span>
           <el-tag v-if="scope.row.orderOrigin === 'feishu_history' && !scope.row.goodsId" size="mini" type="danger">未匹配商品</el-tag>
@@ -361,7 +356,7 @@
       <el-table-column label="业务分类" align="center" min-width="110">
         <template slot-scope="{row}">{{ businessLabel(row) }}</template>
       </el-table-column>
-      <el-table-column label="商品分类" align="center" prop="categoryName" min-width="120" show-overflow-tooltip>
+      <el-table-column v-if="orderScope !== 'activity'" label="商品分类" align="center" prop="categoryName" min-width="120" show-overflow-tooltip>
         <template slot-scope="{row}">{{ categoryLabel(row) }}</template>
       </el-table-column>
       <el-table-column v-if="orderScope === 'hotel'" label="客户" align="center" min-width="130">
@@ -388,7 +383,7 @@
       <el-table-column v-if="orderScope === 'hotel'" label="间夜数" align="center" min-width="75">
         <template slot-scope="scope">{{ displayCount(roomNights(scope.row)) }}</template>
       </el-table-column>
-      <el-table-column v-if="orderScope !== 'hotel'" label="数量" align="center" prop="goodsCount" min-width="70" />
+      <el-table-column v-if="orderScope !== 'hotel'" :label="orderScope === 'activity' ? '报名人数' : '数量'" align="center" prop="goodsCount" min-width="70" />
       <el-table-column :label="orderScope === 'hotel' ? '消费金额' : '应付金额'" align="center" prop="moneyPayable" min-width="90" />
       <el-table-column label="支付状态" align="center" prop="payStatus" min-width="90">
         <template slot-scope="scope">
@@ -424,11 +419,11 @@
       <el-table-column v-if="orderScope === 'hotel'" label="渠道" align="center" prop="channel" min-width="90" />
       <el-table-column v-if="orderScope === 'hotel'" label="客服负责人" align="center" prop="serviceOwner" min-width="105" show-overflow-tooltip />
       <el-table-column v-if="orderScope === 'hotel'" label="服务备注" align="center" prop="serviceRemark" min-width="150" show-overflow-tooltip />
-      <el-table-column v-if="orderScope !== 'hotel'" label="是否核销" align="center" prop="isChecked" min-width="85">
-        <template slot-scope="scope"><dict-tag :options="dict.type.common_is_not" :value="scope.row.isChecked" /></template>
+      <el-table-column v-if="orderScope !== 'hotel' && orderScope !== 'activity'" label="是否核销" align="center" prop="isChecked" min-width="85">
+        <template slot-scope="scope"><dict-tag v-if="!isActivityOrder(scope.row)" :options="dict.type.common_is_not" :value="scope.row.isChecked" /></template>
       </el-table-column>
       <el-table-column v-if="orderScope !== 'hotel'" label="是否评论" align="center" prop="isComment" min-width="85">
-        <template slot-scope="scope"><dict-tag :options="dict.type.common_is_not" :value="scope.row.isComment" /></template>
+        <template slot-scope="scope"><dict-tag v-if="!isActivityOrder(scope.row)" :options="dict.type.common_is_not" :value="scope.row.isComment" /></template>
       </el-table-column>
       <el-table-column v-if="orderScope !== 'hotel'" :label="orderScope === 'all' ? '业务状态' : '订单状态'" align="center" min-width="90">
         <template slot-scope="scope">
@@ -448,8 +443,13 @@
       <el-table-column label="操作" align="center" class-name="small-padding fixed-width" fixed="right" width="145">
         <template slot-scope="scope">
           <div class="action-dropdown">
-            <el-button type="text" size="small" v-hasPermi="['system:app_goods_order:query']" @click="handleDetail(scope.row)">详情</el-button>
-            <el-dropdown>
+            <template v-if="isActivityOrder(scope.row)">
+              <el-button type="text" size="small" v-hasPermi="['system:app_activity_order:query']" @click="handleDetail(scope.row)">详情</el-button>
+            </template>
+            <template v-else>
+              <el-button type="text" size="small" v-hasPermi="['system:app_goods_order:query']" @click="handleDetail(scope.row)">详情</el-button>
+            </template>
+            <el-dropdown v-if="!isActivityOrder(scope.row)">
               <el-button type="primary" size="small">
                 操作<i class="el-icon-arrow-down el-icon--right"></i>
               </el-button>
@@ -493,6 +493,7 @@
         <dl class="order-detail-fields">
           <dt>订单号</dt><dd>{{ orderDetail.orderNo || '—' }}</dd>
           <dt>下单时间</dt><dd>{{ parseTime(orderDetail.createTime) || '—' }}</dd>
+          <template v-if="orderDetail.signCount != null"><dt>报名人数</dt><dd>{{ orderDetail.signCount }}</dd></template>
           <dt>应付金额</dt><dd>{{ orderDetail.moneyPayable == null ? '—' : '¥' + orderDetail.moneyPayable }}</dd>
           <dt>支付状态</dt><dd><dict-tag v-if="orderDetail.payStatus != null" :options="dict.type.order_pay_status" :value="orderDetail.payStatus" /><span v-else>未记录</span></dd>
           <dt>付款时间</dt><dd>{{ parseTime(orderDetail.payTime) || '—' }}</dd>
@@ -672,7 +673,9 @@ import '@riophae/vue-treeselect/dist/vue-treeselect.css'
 import { listApp_goods_category } from '@/api/system/app_goods_category'
 import { goodsOrderQuery, resetGoodsOrderQuery, orderServices, orderEducationSubjects, orderBusinessLabel, orderContactLine } from '@/utils/goods-order-filters.mjs'
 import { exportQuery } from '@/utils/guanjia.mjs'
-import { listApp_goods_order, getApp_goods_order, delApp_goods_order, addApp_goods_order, updateApp_goods_order, updateTravelStatus } from "@/api/system/app_goods_order";
+import { checkPermi } from '@/utils/permission'
+import { getApp_activity_order } from '@/api/system/app_activity_order'
+import { listApp_goods_order, listCombinedOrders, getApp_goods_order, delApp_goods_order, addApp_goods_order, updateApp_goods_order, updateTravelStatus } from "@/api/system/app_goods_order";
 export default {
   name: "App_goods_order",
   components: { Treeselect },
@@ -696,7 +699,6 @@ export default {
       orderScope: 'all',
       categoryOptions: [],
       categoryRows: [],
-      previousOrderScope: 'all',
       listRequest: 0,
       detailRequest: 0,
       detailOpen: false,
@@ -782,11 +784,20 @@ export default {
     };
   },
   computed: {
-    serviceEntries() { return orderServices(this.categoryRows) },
+    canViewActivities() { return checkPermi(['system:app_activity_order:list']) },
+    serviceEntries() { return orderServices(this.categoryRows).filter(entry => !entry.activity || this.canViewActivities) },
+    usesCombinedList() { return this.canViewActivities && (this.orderScope === 'all' || this.orderScope === 'activity') },
+    canExportActivities() { return checkPermi(['system:app_activity_order:export']) },
+    canExport() {
+      return this.orderScope === 'activity'
+        ? this.canViewActivities && this.canExportActivities
+        : checkPermi(['system:app_goods_order:export'])
+    },
+    goodsOnlyExport() { return this.orderScope === 'all' && this.usesCombinedList && !this.canExportActivities },
     educationSubjects() { return orderEducationSubjects(this.categoryRows, this.serviceEntries) },
     detailContacts() { return this.orderDetail ? orderContactLine(this.orderDetail) : [] },
     scopedCategoryOptions() {
-      const entries = this.serviceEntries.filter(entry => !entry.route && (this.orderScope === 'all' || entry.scope === this.orderScope))
+      const entries = this.serviceEntries.filter(entry => !entry.activity && (this.orderScope === 'all' || entry.scope === this.orderScope))
       return entries.map(entry => {
         const root = this.categoryOptions.find(node => String(node.categoryId) === String(entry.categoryId))
         return root && { ...root, categoryName: entry.label }
@@ -803,13 +814,21 @@ export default {
   },
   methods: {
     categoryLabel(row) {
-      const entry = this.serviceEntries.find(item => !item.route && String(item.categoryId) === String(row.categoryId))
+      const entry = this.serviceEntries.find(item => !item.activity && String(item.categoryId) === String(row.categoryId))
       return (entry && entry.label) || row.categoryName || '未分类'
     },
     businessLabel(row) { return orderBusinessLabel(row, this.categoryRows, this.serviceEntries) },
+    isActivityOrder(row) { return row?.orderSource === 'activity' },
+    orderRowKey(row) { return `${row.orderSource || 'goods'}:${row.orderId}` },
+    canSelectGoodsOrder(row) { return !this.isActivityOrder(row) },
+    downloadOrders(kind, filename) {
+      if (!this.canExport) return
+      const combined = this.usesCombinedList && this.canExportActivities
+      const filters = exportQuery(goodsOrderQuery(this.queryParams, this.orderScope, this.serviceEntries))
+      this.download(`system/app_goods_order/${combined ? 'combined/' : ''}${kind}`, filters, filename)
+    },
     handleRosterExport() {
-      const filters = exportQuery(goodsOrderQuery(this.queryParams, this.orderScope, this.serviceEntries));
-      this.download('system/app_goods_order/roster', filters, `报名名单_${Date.now()}.xlsx`);
+      this.downloadOrders('roster', `报名名单_${Date.now()}.xlsx`)
     },
     clearDetail() {
       this.detailRequest++
@@ -824,8 +843,14 @@ export default {
       this.orderDetail = null
       this.detailGoodsName = row.goodsName || row.travelBaseName || '商品订单'
       try {
-        const response = await getApp_goods_order(row.orderId)
-        if (this.detailOpen && request === this.detailRequest) this.orderDetail = response.data
+        const activity = this.isActivityOrder(row)
+        const response = await (activity ? getApp_activity_order : getApp_goods_order)(row.orderId)
+        if (this.detailOpen && request === this.detailRequest) {
+          const detail = response.data
+          this.orderDetail = detail && activity
+            ? { ...detail, contactName: detail.signName, contactPhone: detail.signMobile }
+            : detail
+        }
       } catch (error) {
         // The request interceptor reports failed reads.
       } finally {
@@ -839,7 +864,8 @@ export default {
     getList() {
       const request = ++this.listRequest
       this.loading = true
-      listApp_goods_order(goodsOrderQuery(this.queryParams, this.orderScope, this.serviceEntries)).then(response => {
+      const listOrders = this.usesCombinedList ? listCombinedOrders : listApp_goods_order
+      listOrders(goodsOrderQuery(this.queryParams, this.orderScope, this.serviceEntries)).then(response => {
         if (request !== this.listRequest) return
         this.app_goods_orderList = response.rows
         this.total = response.total
@@ -895,13 +921,9 @@ export default {
       this.getList();
     },
     handleOrderScopeChange() {
-      const entry = this.serviceEntries.find(item => item.scope === this.orderScope)
-      if (entry && entry.route) {
-        this.orderScope = this.previousOrderScope
-        this.$router.push(entry.route)
-        return
-      }
-      this.previousOrderScope = this.orderScope
+      this.ids = []
+      this.single = true
+      this.multiple = true
       this.queryParams = resetGoodsOrderQuery(this.queryParams)
       this.getList()
     },
@@ -962,9 +984,9 @@ export default {
     },
     // 多选框选中数据
     handleSelectionChange(selection) {
-      this.ids = selection.map(item => item.orderId)
-      this.single = selection.length!==1
-      this.multiple = !selection.length
+      this.ids = selection.filter(this.canSelectGoodsOrder).map(item => item.orderId)
+      this.single = this.ids.length !== 1
+      this.multiple = !this.ids.length
     },
     /** 新增按钮操作 */
     handleAdd() {
@@ -974,6 +996,7 @@ export default {
     },
     /** 修改按钮操作 */
     handleUpdate(row) {
+      if (this.isActivityOrder(row)) return
       this.reset();
       const orderId = row.orderId || this.ids
       getApp_goods_order(orderId).then(response => {
@@ -1007,6 +1030,7 @@ export default {
     },
     /** 删除按钮操作 */
     handleDelete(row) {
+      if (this.isActivityOrder(row)) return
       const orderIds = row.orderId || this.ids;
       this.$modal.confirm('是否确认删除商品订单编号为"' + orderIds + '"的数据项？').then(function() {
         return delApp_goods_order(orderIds);
@@ -1017,7 +1041,7 @@ export default {
     },
     /** 导出按钮操作 */
     handleExport() {
-      this.download('system/app_goods_order/export', exportQuery(goodsOrderQuery(this.queryParams, this.orderScope, this.serviceEntries)), `app_goods_order_${new Date().getTime()}.xlsx`)
+      this.downloadOrders('export', `订单数据_${Date.now()}.xlsx`)
     }
   }
 };

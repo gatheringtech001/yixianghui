@@ -96,7 +96,7 @@ public class AppActivityOrderController extends BaseController
         if (order != null && order.getActivityId() != null) {
             order.setActivityInfo(appActivityService.selectAppActivityByActivityId(order.getActivityId()));
         }
-        return success(miniProgramNicknames.detail(order, AppActivityOrder::getUserId));
+        return success(miniProgramNicknames.detailWithAccount(order, AppActivityOrder::getUserId));
     }
 
     /**

@@ -18,7 +18,7 @@ test('business names follow current mini-program, not legacy type labels', () =>
   const mini = readFileSync(new URL('../../shop-mnp/pages/classify/classify.vue', import.meta.url), 'utf8')
   entries.forEach(e => assert.ok(mini.includes(`<text>${e.label}</text>`)))
   assert.equal(entries.find(e => e.scope === 'education').categoryId, 58)
-  assert.equal(entries.find(e => e.scope === 'activity').route, '/activity/app_activity_order')
+  assert.equal(entries.find(e => e.scope === 'activity').activity, true)
 })
 test('business filters use category hierarchy and never constrain legacy goods type', () => {
   assert.deepEqual(goodsOrderQuery({ businessType: 'travel', goodsType: 'training', categoryId: null }, 'education', entries), { businessType: null, goodsType: null, categoryId: 58 })
@@ -75,7 +75,7 @@ test('product keyword is trimmed, combined with date and included for export; cl
   assert.equal(goodsOrderQuery(query, 'education', entries).categoryId, 58)
   assert.equal(resetGoodsOrderQuery(query).goodsName, null)
   assert.ok(!goodsOrderQuery({ goodsName: '   ' }).goodsName)
-  assert.match(view, /label="商品关键词"[^>]*prop="goodsName"[\s\S]*?v-model="queryParams.goodsName"[^>]*@keyup.enter.native="handleQuery"/)
+  assert.match(view, /label="关键词"[^>]*prop="goodsName"[\s\S]*?v-model="queryParams.goodsName"[^>]*@keyup.enter.native="handleQuery"/)
 })
 
 test('education subjects match enabled direct course categories in catalog order', () => {
@@ -95,10 +95,23 @@ test('education subjects match enabled direct course categories in catalog order
 test('education subject is scoped to its tab and clearing restores all education orders', () => {
   const view = readFileSync(new URL('../src/views/system/app_goods_order/index.vue', import.meta.url), 'utf8')
   assert.match(view, /v-if="orderScope === 'education'" label="科目"[\s\S]*?<el-select v-model="queryParams.categoryId"[^>]*clearable[^>]*@change="handleQuery"[\s\S]*?v-for="subject in educationSubjects"[\s\S]*?:value="subject.categoryId"/)
-  assert.match(view, /v-else label="商品分类" prop="categoryId"/)
+  assert.match(view, /v-else-if="orderScope !== 'activity'" label="商品分类" prop="categoryId"/)
   const query = { pageNum: 2, categoryId: 63, goodsName: '测试', payStatus: '0' }
   assert.equal(exportQuery(goodsOrderQuery(query, 'education', entries)).categoryId, 63)
   assert.equal(goodsOrderQuery({ ...query, categoryId: '' }, 'education', entries).categoryId, 58)
   assert.equal(goodsOrderQuery(resetGoodsOrderQuery(query), 'education', entries).categoryId, 58)
   assert.equal(goodsOrderQuery(resetGoodsOrderQuery(query), 'hotel', entries).categoryId, 25)
+})
+
+test('activity is an in-page scope using the common filters without a product category', () => {
+  const view = readFileSync(new URL('../src/views/system/app_goods_order/index.vue', import.meta.url), 'utf8')
+  const query = { goodsName: '  合成活动  ', payStatus: '0', createdRange: ['2026-11-25', '2026-11-27'] }
+  const filters = goodsOrderQuery(query, 'activity', entries)
+  assert.equal(filters.categoryId, null)
+  assert.equal(filters.activityOnly, true)
+  assert.equal(filters.goodsName, '合成活动')
+  assert.equal(exportQuery(filters).params.createdFrom, '2026-11-25')
+  assert.equal(orderBusinessLabel({ orderId: 7, orderSource: 'activity' }, categories), '聚会活动')
+  assert.doesNotMatch(view, /\$router\.push\(entry\.route\)/)
+  assert.match(view, /:selectable="canSelectGoodsOrder"/)
 })
