@@ -21,3 +21,10 @@ test('deduplicates equivalent names and phone formats; falls back to the order d
   assert.deepEqual(orderContactLine({ buyerPhone: '138****0000', contactPhone: '13800000000' }),
     [{ label: '手机号', value: '13800000000' }])
 })
+
+test('order details use a viewport-safe dialog and keep each contact label paired with its value', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const view = await readFile(new URL('../src/views/system/app_goods_order/index.vue', import.meta.url), 'utf8')
+  assert.match(view, /<el-dialog title="订单详情"[^>]+width="min\(600px, calc\(100vw - 24px\)\)"/)
+  assert.match(view, /<dl[^>]+class="order-contact-line"[\s\S]*?<dt>\{\{ item\.label \}\}<\/dt>\s*<dd[^>]*>\{\{ item\.value \}\}<\/dd>[\s\S]*?<\/dl>/)
+})

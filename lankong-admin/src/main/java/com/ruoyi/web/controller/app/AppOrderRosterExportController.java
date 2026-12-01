@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AppOrderRosterExportController {
     static final int LIMIT = 10000;
     @Autowired private IAppGoodsOrderService goodsOrders;
+    @Autowired private GoodsOrderExport goodsOrderExport;
     @Autowired private IAppActivityOrderService activityOrders;
     @Autowired private IAppActivityService activities;
 
@@ -41,9 +42,12 @@ public class AppOrderRosterExportController {
         try { orders = goodsOrders.selectAppGoodsOrderList(query); }
         finally { PageHelper.clearPage(); }
         checkLimit(orders.size());
-        List<RosterRow> rows = new ArrayList<>();
-        for (AppGoodsOrder order : orders) rows.add(goodsRow(order));
-        new ExcelUtil<RosterRow>(RosterRow.class).exportExcel(response, rows, "商品报名名单");
+        Map<Long, GoodsOrderExport.Contact> contacts = goodsOrderExport.contacts(orders);
+        List<GoodsOrderExport.RosterRow> rows = new ArrayList<>(orders.size());
+        for (AppGoodsOrder order : orders) rows.add(goodsRow(order, contacts.get(order.getOrderId())));
+        ExcelUtil<GoodsOrderExport.RosterRow> workbook = new ExcelUtil<>(GoodsOrderExport.RosterRow.class);
+        workbook.hideColumn("name");
+        workbook.exportExcel(response, rows, "商品报名名单");
     }
 
     @PreAuthorize("@ss.hasPermi('system:app_activity_order:export')")
@@ -79,14 +83,18 @@ public class AppOrderRosterExportController {
         if ("4".equals(code)) return "已退款";
         return code == null || code.isEmpty() ? "未记录" : "支付状态 " + code;
     }
-    static RosterRow goodsRow(AppGoodsOrder order) {
-        RosterRow row = new RosterRow();
+    static GoodsOrderExport.RosterRow goodsRow(AppGoodsOrder order, GoodsOrderExport.Contact linked) {
+        GoodsOrderExport.RosterRow row = new GoodsOrderExport.RosterRow();
+        GoodsOrderExport.Contact contact = GoodsOrderExport.Contact.forOrder(order, linked);
         row.orderNo = order.getOrderNo();
         row.business = "education".equals(order.getGoodsType()) ? "课程" : "hotel".equals(order.getGoodsType()) || order.getTravelStatus() != null ? "旅居" : "商品";
-        row.item = order.getGoodsName();
-        if (row.item == null || row.item.isEmpty()) row.item = order.getTravelBaseName();
-        if (row.item == null || row.item.isEmpty()) row.item = "商品 #" + order.getGoodsId();
-        row.name = order.getContactName(); row.phone = order.getContactPhone();
+        row.item = GoodsOrderExport.item(order);
+        row.nickname = contact.nickname;
+        row.orderContact = contact.name;
+        row.phone = contact.phone;
+        row.buyerPhone = contact.buyerPhone;
+        row.orderStatus = GoodsOrderExport.orderStatus(order.getStatus());
+        row.orderRemark = order.getRemark();
         row.payment = payment(order.getPayStatus()); row.amount = order.getMoneyPayable(); row.paid = order.getPayMoney();
         row.quantity = order.getGoodsCount(); row.created = order.getCreateTime(); row.paidAt = order.getPayTime();
         return row;
@@ -101,11 +109,11 @@ public class AppOrderRosterExportController {
     }
     // String cells preserve full phones and leading zeroes; no formulas or account objects are emitted.
     public static class RosterRow {
-        @Excel(name = "订单号", width = 28) public String orderNo;
-        @Excel(name = "业务") public String business;
-        @Excel(name = "报名项目", width = 40) public String item;
-        @Excel(name = "联系人") public String name;
-        @Excel(name = "联系电话", width = 22) public String phone;
+        @Excel(name = "订单号", width = 28, sort = 0) public String orderNo;
+        @Excel(name = "业务", sort = 1) public String business;
+        @Excel(name = "报名项目", width = 40, sort = 2) public String item;
+        @Excel(name = "联系人", sort = 4) public String name;
+        @Excel(name = "联系电话", width = 22, sort = 5) public String phone;
         @Excel(name = "付款状态") public String payment;
         @Excel(name = "应付金额") public BigDecimal amount;
         @Excel(name = "实付金额") public BigDecimal paid;

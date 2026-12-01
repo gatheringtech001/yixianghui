@@ -21,7 +21,7 @@ class AppOrderRosterExportTest {
         AppGoodsOrder order = new AppGoodsOrder();
         order.setGoodsType("education"); order.setGoodsName("合成课程");
         order.setContactName("合成人"); order.setContactPhone("013800000001"); order.setPayStatus("0");
-        AppOrderRosterExportController.RosterRow row = AppOrderRosterExportController.goodsRow(order);
+        AppOrderRosterExportController.RosterRow row = AppOrderRosterExportController.goodsRow(order, null);
         assertEquals("合成课程", row.item); assertEquals("013800000001", row.phone);
         assertEquals("未付款", row.payment); assertEquals("课程", row.business);
     }

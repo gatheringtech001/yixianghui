@@ -472,16 +472,17 @@
       @pagination="getList"
     />
 
-    <el-dialog title="订单详情" :visible.sync="detailOpen" width="600px" custom-class="goods-order-detail" append-to-body @close="clearDetail">
+    <el-dialog title="订单详情" :visible.sync="detailOpen" width="min(600px, calc(100vw - 24px))" custom-class="goods-order-detail" append-to-body @close="clearDetail">
       <div v-if="detailLoading" role="status">正在读取订单…</div>
       <div v-else-if="orderDetail" class="order-detail-body">
         <h3>{{ detailGoodsName }}</h3>
-        <div class="order-contact-line" aria-label="联系人信息">
-          <span v-for="item in detailContacts" :key="item.label">
-            <small>{{ item.label }}</small> {{ item.value }}
-          </span>
-          <span v-if="!detailContacts.length">未记录联系人信息</span>
-        </div>
+        <dl v-if="detailContacts.length" class="order-contact-line" aria-label="联系人信息">
+          <div v-for="item in detailContacts" :key="item.label" class="order-contact-item">
+            <dt>{{ item.label }}</dt>
+            <dd :class="{ 'order-contact-phone': /号|电话/.test(item.label) }">{{ item.value }}</dd>
+          </div>
+        </dl>
+        <p v-else class="order-contact-line order-contact-empty">未记录联系人信息</p>
         <dl class="order-detail-fields">
           <dt>订单号</dt><dd>{{ orderDetail.orderNo || '—' }}</dd>
           <dt>下单时间</dt><dd>{{ parseTime(orderDetail.createTime) || '—' }}</dd>
@@ -1017,12 +1018,14 @@ export default {
 <style scoped>
 .order-category-select { width: 220px; max-width: 100%; }
 .order-date-select { width: 270px; max-width: 100%; }
-::v-deep .goods-order-detail { max-width: calc(100vw - 24px); }
 .order-detail-body { overflow-wrap: anywhere; }
-.order-detail-body h3 { margin: 0 0 12px; }
-.order-contact-line { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 12px; background: #f5f7fa; border-radius: 6px; }
-.order-contact-line span { max-width: 100%; }
-.order-contact-line small { color: #606266; margin-right: 3px; }
+.order-detail-body h3 { margin: 0 0 12px; color: #303133; line-height: 1.4; }
+.order-contact-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; margin: 0; padding: 10px 12px; background: #f5f7fa; border-radius: 6px; }
+.order-contact-item { display: flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; }
+.order-contact-item dt { flex: 0 0 auto; color: #606266; }
+.order-contact-item dd { min-width: 0; margin: 0; color: #303133; font-weight: 500; }
+.order-contact-phone { font-variant-numeric: tabular-nums; }
+.order-contact-empty { color: #606266; }
 .order-detail-fields { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 12px; margin: 16px 0 0; }
 .order-detail-fields dt { color: #606266; }
 .order-detail-fields dd { margin: 0; }

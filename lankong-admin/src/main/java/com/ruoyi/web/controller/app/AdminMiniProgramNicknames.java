@@ -80,7 +80,7 @@ public class AdminMiniProgramNicknames
         return new Row<>(order, recordedNickname(account.getNickName()), account.getPhonenumber());
     }
 
-    private static String recordedNickname(String saved)
+    static String recordedNickname(String saved)
     {
         if (saved == null)
         {
