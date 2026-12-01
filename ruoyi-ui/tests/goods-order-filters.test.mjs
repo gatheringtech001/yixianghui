@@ -49,3 +49,17 @@ test('tab changes and reset clear hidden filters and preserve page size', () => 
   assert.deepEqual(resetGoodsOrderQuery(query), { pageNum: 1, pageSize: 20, categoryId: null, channel: null, travelStatus: null, isCash: null, goodsType: null })
   assert.equal(query.pageNum, 5)
 })
+
+test('all-order dates use server-side creation-date bounds for list and export and clear on reset', () => {
+  const query = { pageNum: 2, orderNo: 'synthetic', createdRange: ['2026-11-25', '2026-11-27'] }
+  const filtered = goodsOrderQuery(query, 'all', entries)
+  assert.deepEqual(filtered.params, { createdFrom: '2026-11-25', createdThrough: '2026-11-27' })
+  assert.equal(filtered.createdRange, undefined)
+  assert.deepEqual(exportQuery(filtered).params, filtered.params)
+  assert.equal(filtered.orderNo, 'synthetic')
+  assert.equal(goodsOrderQuery(query, 'education', entries).params, undefined)
+  assert.equal(goodsOrderQuery(resetGoodsOrderQuery(query), 'all', entries).params, undefined)
+  const view = readFileSync(new URL('../src/views/system/app_goods_order/index.vue', import.meta.url), 'utf8')
+  assert.match(view, /label="筛选日期"[\s\S]*?v-model="queryParams.createdRange"[\s\S]*?type="daterange"/)
+  assert.match(view, /system:app_goods_order:query[^>]*@click="handleDetail\(scope.row\)"[^>]*>详情/)
+})

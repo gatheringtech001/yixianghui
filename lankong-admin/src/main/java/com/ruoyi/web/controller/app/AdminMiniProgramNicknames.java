@@ -1,7 +1,9 @@
 package com.ruoyi.web.controller.app;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.ruoyi.common.core.domain.entity.SysUser;
+import com.ruoyi.system.domain.AppGoodsOrder;
 import com.ruoyi.system.mapper.SysUserMapper;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -63,6 +65,21 @@ public class AdminMiniProgramNicknames
         return record == null ? null : rows(Collections.singletonList(record), linkedUserId).get(0);
     }
 
+    Row<AppGoodsOrder> goodsOrderDetail(AppGoodsOrder order)
+    {
+        if (order == null)
+        {
+            return null;
+        }
+        Long id = order.getUserId();
+        SysUser account = id != null && id > 0 ? users.selectUserById(id) : null;
+        if (account == null || !"0".equals(account.getDelFlag()))
+        {
+            return new Row<>(order, null);
+        }
+        return new Row<>(order, recordedNickname(account.getNickName()), account.getPhonenumber());
+    }
+
     private static String recordedNickname(String saved)
     {
         if (saved == null)
@@ -79,11 +96,24 @@ public class AdminMiniProgramNicknames
         @JsonUnwrapped
         private final T record;
         private final String miniProgramNickname;
+        private final String buyerPhone;
 
         Row(T record, String miniProgramNickname)
         {
+            this(record, miniProgramNickname, null);
+        }
+
+        private Row(T record, String miniProgramNickname, String buyerPhone)
+        {
             this.record = record;
             this.miniProgramNickname = miniProgramNickname;
+            this.buyerPhone = buyerPhone;
+        }
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        public String getBuyerPhone()
+        {
+            return buyerPhone;
         }
 
         public String getMiniProgramNickname()

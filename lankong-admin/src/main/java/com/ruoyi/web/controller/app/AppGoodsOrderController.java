@@ -90,7 +90,9 @@ public class AppGoodsOrderController extends BaseController
     {
         AppGoodsOrder appGoodsOrder = appGoodsOrderService.selectAppGoodsOrderByOrderId(orderId);
         if (appGoodsOrder != null) {
-            appGoodsOrder.setAddressInfo(userAddressService.selectAppUserAddressByAddressId(appGoodsOrder.getAddressId()));
+            if (appGoodsOrder.getAddressId() != null && appGoodsOrder.getAddressId() > 0) {
+                appGoodsOrder.setAddressInfo(userAddressService.selectAppUserAddressByAddressId(appGoodsOrder.getAddressId()));
+            }
             AppGoodsOrderDetail detailWhere = new AppGoodsOrderDetail();
             detailWhere.setOrderId(orderId);
             appGoodsOrder.setOrderDetailList(orderDetailService.selectAppGoodsOrderDetailList(detailWhere));
@@ -99,7 +101,7 @@ public class AppGoodsOrderController extends BaseController
             appGoodsOrder.setOrderAfterList(orderAfterService.selectAppGoodsOrderAfterList(afterWhere));
         }
         retailOrderStore.enrich(appGoodsOrder);
-        return success(miniProgramNicknames.detail(appGoodsOrder, AppGoodsOrder::getUserId));
+        return success(miniProgramNicknames.goodsOrderDetail(appGoodsOrder));
     }
 
     /**

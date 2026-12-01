@@ -65,6 +65,7 @@ class AdminMiniProgramNicknameTest {
         order.setOrderId(101L);
         order.setUserId(8L);
         order.setContactName("商品订单联系人");
+        order.setContactPhone("13900000000");
         IAppGoodsOrderService orders = mock(IAppGoodsOrderService.class);
         when(orders.selectAppGoodsOrderList(any())).thenReturn(Collections.singletonList(order));
         when(orders.selectAppGoodsOrderByOrderId(101L)).thenReturn(order);
@@ -79,8 +80,13 @@ class AdminMiniProgramNicknameTest {
         ReflectionTestUtils.setField(controller, "orderAfterService", mock(IAppGoodsOrderAfterService.class));
         ReflectionTestUtils.setField(controller, "retailOrderStore", mock(RetailOrderStore.class));
 
-        assertRecord(json.valueToTree(controller.list(new AppGoodsOrder()).getRows().get(0)), "contactName", "商品订单联系人");
-        assertRecord(json.valueToTree(controller.getInfo(101L)).path("data"), "contactName", "商品订单联系人");
+        JsonNode list = json.valueToTree(controller.list(new AppGoodsOrder()).getRows().get(0));
+        JsonNode detail = json.valueToTree(controller.getInfo(101L)).path("data");
+        assertRecord(list, "contactName", "商品订单联系人");
+        assertFalse(list.has("buyerPhone"), "linked account phone must not be added to listing");
+        assertRecord(detail, "contactName", "商品订单联系人");
+        assertEquals("13900000000", detail.path("contactPhone").asText());
+        assertEquals("13800000000", detail.path("buyerPhone").asText());
         assertFalse(json.valueToTree(order).has("miniProgramNickname"));
     }
 
@@ -157,6 +163,11 @@ class AdminMiniProgramNicknameTest {
         SysUserMapper users = mock(SysUserMapper.class);
         when(users.selectNicknamesByUserIds(Collections.singleton(8L)))
                 .thenReturn(Collections.singletonList(profile(8L, "阿海")));
+        SysUser account = profile(8L, "阿海");
+        account.setDelFlag("0");
+        account.setPhonenumber("13800000000");
+        account.setPassword("never serialized");
+        when(users.selectUserById(8L)).thenReturn(account);
         ReflectionTestUtils.setField(controller, "miniProgramNicknames", new AdminMiniProgramNicknames(users));
     }
 

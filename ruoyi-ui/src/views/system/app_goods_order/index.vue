@@ -42,6 +42,11 @@
           @keyup.enter.native="handleQuery"
         />
       </el-form-item>
+      <el-form-item v-if="orderScope === 'all'" label="筛选日期" prop="createdRange">
+        <el-date-picker v-model="queryParams.createdRange" type="daterange" value-format="yyyy-MM-dd"
+                        class="order-date-select" unlink-panels range-separator="至"
+                        start-placeholder="下单开始日期" end-placeholder="下单结束日期" @change="handleQuery" />
+      </el-form-item>
       <el-form-item v-if="orderScope === 'hotel'" label="来源" prop="orderOrigin">
         <el-select v-model="queryParams.orderOrigin" placeholder="请选择来源" clearable>
           <el-option label="小程序" value="mini_program" />
@@ -429,9 +434,10 @@
           {{ parseTime(scope.row.updateTime, '{y}-{m}-{d}') || '—' }}
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" fixed="right">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" fixed="right" width="145">
         <template slot-scope="scope">
           <div class="action-dropdown">
+            <el-button type="text" size="small" v-hasPermi="['system:app_goods_order:query']" @click="handleDetail(scope.row)">详情</el-button>
             <el-dropdown>
               <el-button type="primary" size="small">
                 操作<i class="el-icon-arrow-down el-icon--right"></i>
@@ -461,6 +467,30 @@
       :limit.sync="queryParams.pageSize"
       @pagination="getList"
     />
+
+    <el-dialog title="订单详情" :visible.sync="detailOpen" width="600px" custom-class="goods-order-detail" append-to-body @close="clearDetail">
+      <div v-if="detailLoading" role="status">正在读取订单…</div>
+      <div v-else-if="orderDetail" class="order-detail-body">
+        <h3>{{ detailGoodsName }}</h3>
+        <div class="order-contact-line" aria-label="联系人信息">
+          <span v-for="item in detailContacts" :key="item.label">
+            <small>{{ item.label }}</small> {{ item.value }}
+          </span>
+          <span v-if="!detailContacts.length">未记录联系人信息</span>
+        </div>
+        <dl class="order-detail-fields">
+          <dt>订单号</dt><dd>{{ orderDetail.orderNo || '—' }}</dd>
+          <dt>下单时间</dt><dd>{{ parseTime(orderDetail.createTime) || '—' }}</dd>
+          <dt>应付金额</dt><dd>{{ orderDetail.moneyPayable == null ? '—' : '¥' + orderDetail.moneyPayable }}</dd>
+          <dt>支付状态</dt><dd><dict-tag v-if="orderDetail.payStatus != null" :options="dict.type.order_pay_status" :value="orderDetail.payStatus" /><span v-else>未记录</span></dd>
+          <dt>付款时间</dt><dd>{{ parseTime(orderDetail.payTime) || '—' }}</dd>
+          <dt>订单状态</dt><dd><dict-tag :options="dict.type.order_status" :value="orderDetail.status" /></dd>
+          <template v-if="orderDetail.remark"><dt>备注</dt><dd>{{ orderDetail.remark }}</dd></template>
+        </dl>
+      </div>
+      <el-empty v-else description="未读取到订单详情" />
+      <div slot="footer"><el-button @click="detailOpen = false">关闭</el-button></div>
+    </el-dialog>
 
     <!-- 添加或修改商品订单对话框 -->
     <el-dialog :title="title" :visible.sync="open" width="500px" append-to-body>
@@ -628,7 +658,7 @@
 import Treeselect from '@riophae/vue-treeselect'
 import '@riophae/vue-treeselect/dist/vue-treeselect.css'
 import { listApp_goods_category } from '@/api/system/app_goods_category'
-import { goodsOrderQuery, resetGoodsOrderQuery, orderServices, orderBusinessLabel } from '@/utils/goods-order-filters.mjs'
+import { goodsOrderQuery, resetGoodsOrderQuery, orderServices, orderBusinessLabel, orderContactLine } from '@/utils/goods-order-filters.mjs'
 import { exportQuery } from '@/utils/guanjia.mjs'
 import { listApp_goods_order, getApp_goods_order, delApp_goods_order, addApp_goods_order, updateApp_goods_order, updateTravelStatus } from "@/api/system/app_goods_order";
 export default {
@@ -656,6 +686,11 @@ export default {
       categoryRows: [],
       previousOrderScope: 'all',
       listRequest: 0,
+      detailRequest: 0,
+      detailOpen: false,
+      detailLoading: false,
+      orderDetail: null,
+      detailGoodsName: '',
       travelStatusOptions: [
         { value: '0', label: '待确认' },
         { value: '1', label: '已确认' },
@@ -682,6 +717,7 @@ export default {
         deptId: null,
         addressId: null,
         orderNo: null,
+        createdRange: null,
         orderOrigin: null,
         feishuOrderNo: null,
         channel: null,
@@ -734,6 +770,7 @@ export default {
   },
   computed: {
     serviceEntries() { return orderServices(this.categoryRows) },
+    detailContacts() { return this.orderDetail ? orderContactLine(this.orderDetail) : [] },
     scopedCategoryOptions() {
       const entries = this.serviceEntries.filter(entry => !entry.route && (this.orderScope === 'all' || entry.scope === this.orderScope))
       return entries.map(entry => {
@@ -759,6 +796,27 @@ export default {
     handleRosterExport() {
       const filters = exportQuery(goodsOrderQuery(this.queryParams, this.orderScope, this.serviceEntries));
       this.download('system/app_goods_order/roster', filters, `报名名单_${Date.now()}.xlsx`);
+    },
+    clearDetail() {
+      this.detailRequest++
+      this.orderDetail = null
+      this.detailGoodsName = ''
+      this.detailLoading = false
+    },
+    async handleDetail(row) {
+      const request = ++this.detailRequest
+      this.detailOpen = true
+      this.detailLoading = true
+      this.orderDetail = null
+      this.detailGoodsName = row.goodsName || row.travelBaseName || '商品订单'
+      try {
+        const response = await getApp_goods_order(row.orderId)
+        if (this.detailOpen && request === this.detailRequest) this.orderDetail = response.data
+      } catch (error) {
+        // The request interceptor reports failed reads.
+      } finally {
+        if (request === this.detailRequest) this.detailLoading = false
+      }
     },
     /** 查询商品订单列表 */
     normalizeCategory(node) {
@@ -917,6 +975,7 @@ export default {
           if (this.form.orderId != null) {
             const payload = { ...this.form };
             delete payload.miniProgramNickname;
+            delete payload.buyerPhone;
             updateApp_goods_order(payload).then(response => {
               this.$modal.msgSuccess("修改成功");
               this.open = false;
@@ -952,4 +1011,14 @@ export default {
 
 <style scoped>
 .order-category-select { width: 220px; max-width: 100%; }
+.order-date-select { width: 270px; max-width: 100%; }
+::v-deep .goods-order-detail { max-width: calc(100vw - 24px); }
+.order-detail-body { overflow-wrap: anywhere; }
+.order-detail-body h3 { margin: 0 0 12px; }
+.order-contact-line { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 12px; background: #f5f7fa; border-radius: 6px; }
+.order-contact-line span { max-width: 100%; }
+.order-contact-line small { color: #606266; margin-right: 3px; }
+.order-detail-fields { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 12px; margin: 16px 0 0; }
+.order-detail-fields dt { color: #606266; }
+.order-detail-fields dd { margin: 0; }
 </style>

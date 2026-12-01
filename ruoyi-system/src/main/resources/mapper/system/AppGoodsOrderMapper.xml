@@ -156,6 +156,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
               <if test="checkOutDate != null "> and check_out_date = #{checkOutDate}</if>
                <if test="contactName != null  and contactName != ''"> and contact_name = #{contactName}</if>
                 <if test="contactPhone != null  and contactPhone != ''"> and contact_phone = #{contactPhone}</if>
+            <if test="params != null and params.createdFrom != null and params.createdFrom != ''">
+                and appgoods.create_time &gt;= #{params.createdFrom}
+            </if>
+            <if test="params != null and params.createdThrough != null and params.createdThrough != ''">
+                and appgoods.create_time &lt; DATE_ADD(#{params.createdThrough}, INTERVAL 1 DAY)
+            </if>
             <if test="params != null and params.expireBefore != null"> and appgoods.create_time &lt;= #{params.expireBefore}</if>
         </where>
         order by order_id desc
