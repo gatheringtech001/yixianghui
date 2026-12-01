@@ -18,6 +18,7 @@ export function goodsOrderQuery(query, scope = 'all', entries = []) {
   // Missing mappings fail closed; clearing a subcategory means this business, never all orders.
   const categoryId = scope === 'all' ? query.categoryId : (entry?.categoryId == null ? -1 : (query.categoryId ?? entry.categoryId))
   const { createdRange, ...filters } = query
+  if (typeof filters.goodsName === 'string') filters.goodsName = filters.goodsName.trim() || null
   const [createdFrom, createdThrough] = Array.isArray(createdRange) ? createdRange : []
   if (scope === 'all' && createdFrom && createdThrough) {
     filters.params = { ...filters.params, createdFrom, createdThrough }

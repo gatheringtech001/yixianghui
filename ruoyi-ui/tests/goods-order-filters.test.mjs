@@ -63,3 +63,17 @@ test('all-order dates use server-side creation-date bounds for list and export a
   assert.match(view, /label="筛选日期"[\s\S]*?v-model="queryParams.createdRange"[\s\S]*?type="daterange"/)
   assert.match(view, /system:app_goods_order:query[^>]*@click="handleDetail\(scope.row\)"[^>]*>详情/)
 })
+
+test('product keyword is trimmed, combined with date and included for export; clear resets it', () => {
+  const view = readFileSync(new URL('../src/views/system/app_goods_order/index.vue', import.meta.url), 'utf8')
+  const query = { goodsName: '  舞蹈%_  ', categoryId: null, createdRange: ['2026-11-25', '2026-11-27'] }
+  const filters = goodsOrderQuery(query, 'all', entries)
+  assert.equal(filters.goodsName, '舞蹈%_')
+  assert.equal(filters.params.createdFrom, '2026-11-25')
+  assert.equal(exportQuery(filters).goodsName, '舞蹈%_')
+  assert.equal(goodsOrderQuery(query, 'education', entries).goodsName, '舞蹈%_')
+  assert.equal(goodsOrderQuery(query, 'education', entries).categoryId, 58)
+  assert.equal(resetGoodsOrderQuery(query).goodsName, null)
+  assert.ok(!goodsOrderQuery({ goodsName: '   ' }).goodsName)
+  assert.match(view, /label="商品关键词"[^>]*prop="goodsName"[\s\S]*?v-model="queryParams.goodsName"[^>]*@keyup.enter.native="handleQuery"/)
+})

@@ -108,6 +108,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="addressId != null "> and appgoods.address_id = #{addressId}</if>
             <if test="orderNo != null  and orderNo != ''"> and appgoods.order_no = #{orderNo}</if>
             <if test="goodsType != null and goodsType != ''"> and goods.goods_type = #{goodsType}</if>
+            <if test="goodsName != null and goodsName != ''">
+                and (LOCATE(#{goodsName}, goods.goods_name) &gt; 0 OR LOCATE(#{goodsName}, appgoods.travel_base_name) &gt; 0)
+            </if>
             <if test="categoryId != null">
                 and (goods.category_id = #{categoryId} or goods.category_id in (
                     select category_id from app_goods_category

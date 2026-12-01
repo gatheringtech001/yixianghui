@@ -34,6 +34,10 @@
         <treeselect v-model="queryParams.categoryId" :options="scopedCategoryOptions" :normalizer="normalizeCategory"
                     placeholder="全部分类" class="order-category-select" @input="handleQuery" />
       </el-form-item>
+      <el-form-item label="商品关键词" prop="goodsName">
+        <el-input v-model="queryParams.goodsName" placeholder="输入商品名称关键词" clearable
+                  @clear="handleQuery" @keyup.enter.native="handleQuery" />
+      </el-form-item>
       <el-form-item label="订单号" prop="orderNo">
         <el-input
           v-model="queryParams.orderNo"
@@ -716,6 +720,7 @@ export default {
         goodsId: null,
         deptId: null,
         addressId: null,
+        goodsName: null,
         orderNo: null,
         createdRange: null,
         orderOrigin: null,

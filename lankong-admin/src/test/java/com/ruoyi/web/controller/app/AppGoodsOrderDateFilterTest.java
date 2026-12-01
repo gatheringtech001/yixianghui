@@ -45,4 +45,23 @@ class AppGoodsOrderDateFilterTest {
         assertEquals(Arrays.asList("payStatus", "params.createdFrom", "params.createdThrough"), parameters);
         assertFalse(sql(new AppGoodsOrder()).getSql().contains("DATE_ADD"));
     }
+    @Test void searchesLiteralProductOrTravelNameAlongsideTheSelectedDates() throws Exception {
+        AppGoodsOrder query = new AppGoodsOrder();
+        WebDataBinder binder = new WebDataBinder(query);
+        binder.bind(new MutablePropertyValues()
+                .add("goodsName", "舞蹈%_")
+                .add("params[createdFrom]", "2026-11-27")
+                .add("params[createdThrough]", "2026-11-27"));
+        assertFalse(binder.getBindingResult().hasErrors());
+        assertEquals("舞蹈%_", query.getGoodsName());
+        BoundSql result = sql(query);
+        String statement = result.getSql().replaceAll("\\s+", " ");
+        assertTrue(statement.contains("(LOCATE(?, goods.goods_name) > 0 OR LOCATE(?, appgoods.travel_base_name) > 0)"));
+        assertFalse(statement.contains("舞蹈%_"));
+        assertTrue(statement.contains("appgoods.create_time >= ?"));
+        assertEquals(Arrays.asList("goodsName", "goodsName", "params.createdFrom", "params.createdThrough"),
+                result.getParameterMappings().stream().map(ParameterMapping::getProperty).collect(Collectors.toList()));
+        assertFalse(sql(new AppGoodsOrder()).getSql().contains("LOCATE"));
+    }
+
 }
