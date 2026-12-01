@@ -103,7 +103,7 @@ public class AdminMiniProgramNicknames
             this(record, miniProgramNickname, null);
         }
 
-        private Row(T record, String miniProgramNickname, String buyerPhone)
+        Row(T record, String miniProgramNickname, String buyerPhone)
         {
             this.record = record;
             this.miniProgramNickname = miniProgramNickname;
