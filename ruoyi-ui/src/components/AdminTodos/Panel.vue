@@ -1,9 +1,12 @@
 <template>
   <section class="todo-panel" :aria-busy="loading ? 'true' : 'false'">
-    <div class="todo-filters" aria-label="待办分类">
-      <button v-for="tab in tabs" :key="tab.key" type="button" :aria-pressed="scope === tab.key" @click="select(tab.key)">
-        {{ tab.label }} <span v-if="totals">{{ totals[tab.key] }}</span>
-      </button>
+    <div class="todo-toolbar">
+      <div class="todo-filters" aria-label="待办分类">
+        <button v-for="tab in tabs" :key="tab.key" type="button" :aria-pressed="scope === tab.key" @click="select(tab.key)">
+          {{ tab.label }} <span v-if="totals">{{ totals[tab.key] }}</span>
+        </button>
+      </div>
+      <el-button type="text" class="todo-read-all" :loading="markingAll" :disabled="loading || error || !summary || !summary.unreadTotal" @click="markAllSeen">全部已读</el-button>
     </div>
     <p v-if="error" class="todo-status" role="status">待办刷新失败 <el-button type="text" @click="refresh()">重试</el-button></p>
     <p v-else-if="!snapshot" class="todo-status" role="status">正在读取待办…</p>
@@ -27,12 +30,14 @@
       <span>{{ snapshot.page }} / {{ Math.ceil(snapshot.total / snapshot.pageSize) }}</span>
       <el-button size="mini" :disabled="loading || snapshot.page * snapshot.pageSize >= snapshot.total" @click="refresh({ page: snapshot.page + 1 })">下一页</el-button>
     </div>
+    <receipt-dialog ref="receipt" @loaded="receiptSeen" />
   </section>
 </template>
 
 <script>
 import { mapActions, mapState } from 'vuex'
-import { todoLocation } from '@/utils/admin-todos.mjs'
+import { todoLocation, todoPaymentId } from '@/utils/admin-todos.mjs'
+import ReceiptDialog from './ReceiptDialog'
 
 const options = [
   { key: 'all', label: '全部' },
@@ -44,9 +49,10 @@ const icons = { payment: 'el-icon-wallet', afterSale: 'el-icon-refresh-left', co
 
 export default {
   name: 'AdminTodoPanel',
+  components: { ReceiptDialog },
   data() { return { icons } },
   computed: {
-    ...mapState('adminTodos', ['snapshot', 'summary', 'scope', 'loading', 'error']),
+    ...mapState('adminTodos', ['snapshot', 'summary', 'scope', 'loading', 'error', 'markingAll']),
     totals() { return this.summary && this.summary.totals },
     tabs() {
       const tabs = this.summary && this.summary.scopes
@@ -54,10 +60,16 @@ export default {
     }
   },
   methods: {
-    ...mapActions('adminTodos', ['refresh']),
+    ...mapActions('adminTodos', ['refresh', 'seen', 'markAllSeen']),
+    receiptSeen(id) { this.seen({ kind: 'payment', id }) },
     money(amount) { return Number(amount).toFixed(2) },
     select(scope) { if (scope !== this.scope) this.refresh({ scope, page: 1 }) },
     open(item) {
+      const paymentId = todoPaymentId(item)
+      if (paymentId) {
+        this.$refs.receipt.show(paymentId)
+        return
+      }
       const location = todoLocation(item)
       if (!location) return
       this.$emit('open-item')
@@ -73,7 +85,9 @@ export default {
 
 <style scoped>
 .todo-panel { min-width: 0; color: #23344b; }
-.todo-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.todo-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; margin-bottom: 10px; }
+.todo-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.todo-read-all { white-space: nowrap; padding: 6px 0; }
 .todo-filters button { padding: 6px 9px; border: 1px solid #e4e9f1; border-radius: 6px; background: #fff; color: #41536a; font-size: 13px; cursor: pointer; }
 .todo-filters button[aria-pressed="true"] { border-color: #b6d5f8; background: #edf5ff; color: #175a9f; font-weight: 600; }
 .todo-filters span { margin-left: 2px; font-variant-numeric: tabular-nums; }

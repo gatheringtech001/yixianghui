@@ -2,8 +2,9 @@ import request from '@/utils/request'
 
 export default {
   namespaced: true,
-  state: () => ({ snapshot: null, summary: null, scope: 'all', page: 1, revision: 0, loading: false, error: false }),
+  state: () => ({ snapshot: null, summary: null, scope: 'all', page: 1, revision: 0, loading: false, error: false, markingAll: false }),
   mutations: {
+    setMarkingAll(state, value) { state.markingAll = value },
     start(state, { scope, page }) {
       if (scope !== state.scope || page !== state.page) state.snapshot = null
       state.scope = scope
@@ -32,6 +33,18 @@ export default {
         commit('finish', { revision, data })
       } catch (_) {
         commit('finish', { revision })
+      }
+    },
+    async markAllSeen({ state, commit, dispatch }) {
+      if (state.markingAll || !state.summary || !state.summary.unreadTotal) return
+      commit('setMarkingAll', true)
+      try {
+        await request({ url: '/system/admin-todos/seen/all', method: 'put', headers: { repeatSubmit: false } })
+        await dispatch('refresh', { page: 1 })
+      } catch (_) {
+        // The standard request interceptor reports write failures.
+      } finally {
+        commit('setMarkingAll', false)
       }
     },
     async seen({ dispatch }, { kind, id }) {

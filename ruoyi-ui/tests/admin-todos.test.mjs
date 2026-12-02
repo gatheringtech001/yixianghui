@@ -1,11 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { todoLocation, todoDetailId } from '../src/utils/admin-todos.mjs'
+import { todoLocation, todoDetailId, todoPaymentId } from '../src/utils/admin-todos.mjs'
 
 test('each reminder links to its own native detail page without numeric coercion', () => {
   const id = '987654321098765432'
   for (const [kind, path] of Object.entries({
-    payment: '/finance/app_pay_log',
     afterSale: '/order/app_goods_order_after',
     consultant: '/customer/app_consultant'
   })) {
@@ -15,6 +14,14 @@ test('each reminder links to its own native detail page without numeric coercion
     assert.equal(todoDetailId(location, 'unknown'), null)
     assert.equal(todoDetailId({ ...location, path: '/index' }, kind), null)
   }
+})
+
+test('payment reminders open an in-place receipt instead of a menu route', () => {
+  const item = { kind: 'payment', id: '987654321098765432' }
+  assert.equal(todoPaymentId(item), item.id)
+  assert.equal(todoLocation(item), null)
+  assert.equal(todoPaymentId({ ...item, id: '../890' }), null)
+  assert.equal(todoPaymentId({ ...item, kind: 'afterSale' }), null)
 })
 
 test('ignores malformed and ambiguous links', () => {

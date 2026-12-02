@@ -33,6 +33,12 @@ public class AdminTodoController {
         return AjaxResult.success(todos.snapshot(SecurityUtils.getUserId(), permissions::hasPermi, scope, page));
     }
 
+    @PutMapping("/seen/all")
+    public AjaxResult markAllSeen() {
+        todos.markAllSeen(SecurityUtils.getUserId(), permissions::hasPermi);
+        return AjaxResult.success();
+    }
+
     @PutMapping("/seen/{kind}/{id}")
     public AjaxResult markSeen(@PathVariable String kind, @PathVariable long id) {
         todos.markSeen(SecurityUtils.getUserId(), permissions::hasPermi, kind, id);

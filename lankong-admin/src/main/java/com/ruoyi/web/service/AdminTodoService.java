@@ -47,19 +47,7 @@ public class AdminTodoService {
 
     public Snapshot snapshot(long user, Predicate<String> has, String scope, int page) {
         List<String> scopes = new ArrayList<>();
-        List<Item> rows = new ArrayList<>();
-        boolean canReviewAfterSale = canRead(has, AFTER_SALE) && canEdit(has, AFTER_SALE);
-        if (canRead(has, PAYMENT)) {
-            scopes.add(PAYMENT);
-            rows.addAll(query(PAYMENT, false, null));
-        }
-        if (canRead(has, AFTER_SALE)) {
-            scopes.add(AFTER_SALE);
-            rows.addAll(query(AFTER_SALE, canReviewAfterSale, null));
-        }
-        if (canReviewAfterSale || canRead(has, CONSULTANT)) scopes.add("approval");
-        if (canRead(has, CONSULTANT)) rows.addAll(query(CONSULTANT, true, null));
-
+        List<Item> rows = available(has, scopes);
         Set<String> seen = rows.isEmpty() ? Collections.emptySet() : reads.keys(user);
         Map<String, Integer> totals = new LinkedHashMap<>();
         for (String key : Arrays.asList("all", PAYMENT, AFTER_SALE, "approval")) totals.put(key, 0);
@@ -94,6 +82,28 @@ public class AdminTodoService {
         if (id <= 0 || !canRead(has, kind)) return;
         List<Item> items = query(kind, canEdit(has, kind), id);
         if (!items.isEmpty()) reads.add(user, items.get(0).key());
+    }
+
+    /** Affect all current reminders for this administrator, regardless of filter or page. */
+    public void markAllSeen(long user, Predicate<String> has) {
+        List<Item> rows = available(has, new ArrayList<>());
+        if (!rows.isEmpty()) reads.add(user, rows.stream().map(Item::key).toArray(String[]::new));
+    }
+
+    private List<Item> available(Predicate<String> has, List<String> scopes) {
+        List<Item> rows = new ArrayList<>();
+        boolean canReviewAfterSale = canRead(has, AFTER_SALE) && canEdit(has, AFTER_SALE);
+        if (canRead(has, PAYMENT)) {
+            scopes.add(PAYMENT);
+            rows.addAll(query(PAYMENT, false, null));
+        }
+        if (canRead(has, AFTER_SALE)) {
+            scopes.add(AFTER_SALE);
+            rows.addAll(query(AFTER_SALE, canReviewAfterSale, null));
+        }
+        if (canReviewAfterSale || canRead(has, CONSULTANT)) scopes.add("approval");
+        if (canRead(has, CONSULTANT)) rows.addAll(query(CONSULTANT, true, null));
+        return rows;
     }
 
     private List<Item> query(String kind, boolean canReview, Long id) {
@@ -169,7 +179,7 @@ public class AdminTodoService {
 
     interface Reads {
         Set<String> keys(long user);
-        void add(long user, String key);
+        void add(long user, String... keys);
     }
 
     static class RedisReads implements Reads {
@@ -180,7 +190,7 @@ public class AdminTodoService {
             Set<String> values = redis.opsForSet().members(key(user));
             return values == null ? Collections.emptySet() : values;
         }
-        @Override public void add(long user, String item) { redis.opsForSet().add(key(user), item); }
+        @Override public void add(long user, String... items) { redis.opsForSet().add(key(user), items); }
     }
 
     public static class Item {

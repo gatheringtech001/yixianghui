@@ -1,10 +1,13 @@
 const paths = new Map([
-  ['payment', '/finance/app_pay_log'],
   ['afterSale', '/order/app_goods_order_after'],
   ['consultant', '/customer/app_consultant']
 ])
 
 function isId(id) { return typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) }
+
+export function todoPaymentId(item) {
+  return item.kind === 'payment' && isId(item.id) ? item.id : null
+}
 
 export function todoLocation(item) {
   const path = paths.get(item.kind)

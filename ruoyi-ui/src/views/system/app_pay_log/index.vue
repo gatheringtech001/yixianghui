@@ -244,34 +244,22 @@
         <el-button @click="cancel">取 消</el-button>
       </div>
     </el-dialog>
-    <el-dialog title="收款详情" :visible.sync="receiptOpen" width="min(520px, calc(100vw - 24px))" append-to-body>
-      <el-descriptions v-if="receiptDetail" :column="1" border>
-        <el-descriptions-item label="支付金额">{{ receiptDetail.payMoney == null ? '—' : '¥' + (Number(receiptDetail.payMoney) / 100).toFixed(2) }}</el-descriptions-item>
-        <el-descriptions-item label="支付状态">{{ receiptDetail.status === '1' ? '支付成功' : '未支付成功' }}</el-descriptions-item>
-        <el-descriptions-item label="支付说明">{{ receiptDetail.payDescription || receiptDetail.payName || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="支付单号"><span style="overflow-wrap:anywhere">{{ receiptDetail.payNo || '—' }}</span></el-descriptions-item>
-        <el-descriptions-item label="业务订单">{{ receiptDetail.orderId || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="记录时间">{{ receiptDetail.updateTime || receiptDetail.createTime || '—' }}</el-descriptions-item>
-      </el-descriptions>
-    </el-dialog>
+    <receipt-dialog ref="receipt" @loaded="receiptSeen" />
   </div>
 </template>
 
 <script>
-import adminTodoDetail from '@/mixins/adminTodoDetail'
+import ReceiptDialog from '@/components/AdminTodos/ReceiptDialog'
 import { listApp_pay_log, getApp_pay_log, delApp_pay_log, addApp_pay_log, updateApp_pay_log } from "@/api/system/app_pay_log";
 
 export default {
   name: "App_pay_log",
-  mixins: [adminTodoDetail('payment')],
+  components: { ReceiptDialog },
   dicts: ['common_is_not', 'pay_type'],
   data() {
     return {
       // 遮罩层
       loading: true,
-      receiptDetail: null,
-      receiptOpen: false,
-      receiptRequest: 0,
       // 选中数组
       ids: [],
       // 非单个禁用
@@ -322,19 +310,8 @@ export default {
     this.getList();
   },
   methods: {
-    openTodoDetail(id) { return this.viewReceipt(id) },
-    async viewReceipt(id) {
-      const current = ++this.receiptRequest
-      try {
-        const { data } = await getApp_pay_log(id)
-        if (!data || current !== this.receiptRequest || this.$route.path !== '/finance/app_pay_log') return
-        this.receiptDetail = data
-        this.receiptOpen = true
-        this.recordTodoSeen(id)
-      } catch (_) {
-        // The standard request interceptor reports detail failures.
-      }
-    },
+    viewReceipt(id) { this.$refs.receipt.show(String(id)) },
+    receiptSeen(id) { this.$store.dispatch('adminTodos/seen', { kind: 'payment', id }) },
     /** 查询支付记录列表 */
     getList() {
       this.loading = true;

@@ -39,7 +39,7 @@ class AdminTodoServiceTest {
         Clock clock = Clock.fixed(Instant.parse("2026-12-02T08:00:00Z"), SHANGHAI);
         service = new AdminTodoService(jdbc, new AdminTodoService.Reads() {
             public Set<String> keys(long user) { return reads.getOrDefault(user, Collections.emptySet()); }
-            public void add(long user, String key) { reads.computeIfAbsent(user, u -> new HashSet<>()).add(key); }
+            public void add(long user, String... keys) { reads.computeIfAbsent(user, u -> new HashSet<>()).addAll(Arrays.asList(keys)); }
         }, clock);
     }
 
@@ -102,6 +102,38 @@ class AdminTodoServiceTest {
         service.markSeen(1, permissions::contains, "payment", 10);
         assertEquals(9, snapshot(1, "all").total);
         assertEquals("9", snapshot(1, "all").items.get(0).id);
+    }
+
+    @Test void markAllCoversEveryPageAndCategoryButPreservesPendingApprovalsAndFutureEvents() {
+        for (int i = 1; i <= 12; i++) jdbc.update("insert into app_pay_log values (?, '3',500,'1','wxpay','2026-12-02 10:00:00',null)", i);
+        jdbc.execute("insert into app_goods_order_after values (7,'0',500,null),(8,'2',500,null)");
+        jdbc.execute("insert into app_consultant values (7,'00','2026-12-02 10:00:00',null)");
+        assertEquals(15, snapshot(10, "all").unreadTotal);
+
+        service.markAllSeen(10, permissions::contains);
+        AdminTodoService.Snapshot inbox = service.snapshot(10, permissions::contains, "all", 2);
+        assertEquals(0, inbox.unreadTotal);
+        assertEquals(1, inbox.page);
+        assertEquals(2, inbox.approvalPending);
+        assertEquals(2, inbox.total);
+        assertTrue(inbox.items.stream().allMatch(row -> row.pending && !row.unread));
+        assertEquals(15, snapshot(11, "all").unreadTotal);
+
+        jdbc.execute("insert into app_pay_log values (13,'3',500,'1','wxpay','2026-12-02 10:00:00',null)");
+        assertEquals(1, snapshot(10, "all").unreadTotal);
+        assertEquals("13", snapshot(10, "payment").items.get(0).id);
+    }
+
+    @Test void markAllOnlyWritesForCurrentlyAuthorizedCategories() {
+        jdbc.execute("insert into app_pay_log values (1,'3',500,'1','wxpay','2026-12-02 10:00:00',null)");
+        jdbc.execute("insert into app_goods_order_after values (1,'0',500,null)");
+        jdbc.execute("insert into app_consultant values (1,'00','2026-12-02 10:00:00',null)");
+        service.markAllSeen(1, permission -> false);
+        assertTrue(reads.isEmpty());
+        service.markAllSeen(1, permission -> permission.startsWith(AFTER) && !permission.endsWith("edit"));
+        assertEquals(Collections.singleton("afterSale:1"), reads.get(1L));
+        assertEquals(2, snapshot(1, "all").unreadTotal);
+        assertEquals(2, snapshot(1, "approval").total);
     }
 
     private AdminTodoService.Snapshot snapshot(long user, String scope) {
