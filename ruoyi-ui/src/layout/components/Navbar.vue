@@ -6,6 +6,7 @@
     <top-nav v-if="topNav" id="topmenu-container" class="topmenu-container" />
 
     <div class="right-menu">
+      <admin-todo-bell />
       <el-button class="guanjia-nav-button" type="text" icon="el-icon-magic-stick" @click="$root.$emit('guanjia:open')">聚英 AI</el-button>
       <template v-if="device!=='mobile'">
         <search id="header-search" class="right-menu-item" />
@@ -49,6 +50,7 @@
 
 <script>
 import { mapGetters } from 'vuex'
+import AdminTodoBell from '@/components/AdminTodos/Bell'
 import Breadcrumb from '@/components/Breadcrumb'
 import TopNav from '@/components/TopNav'
 import Hamburger from '@/components/Hamburger'
@@ -61,6 +63,7 @@ import RuoYiDoc from '@/components/RuoYi/Doc'
 
 export default {
   components: {
+    AdminTodoBell,
     Breadcrumb,
     TopNav,
     Hamburger,

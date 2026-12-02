@@ -1,5 +1,12 @@
 <template>
   <div class="mini-dashboard">
+    <section v-if="showTodos" class="business-section dashboard-todos">
+      <div class="section-heading">
+        <h3>待办提醒</h3>
+        <span v-if="todoSnapshot">{{ todoSnapshot.unreadTotal }} 项未读 · {{ todoSnapshot.approvalPending }} 项待审批</span>
+      </div>
+      <admin-todo-panel />
+    </section>
     <header class="dashboard-header">
       <div><h2>小程序经营概览</h2><p>订单、收款与访问数据</p></div>
       <div class="dashboard-controls">
@@ -47,11 +54,13 @@
 </template>
 <script>
 import PanelGroup from './dashboard/PanelGroup'
+import AdminTodoPanel from '@/components/AdminTodos/Panel'
+import { canSeeAdminTodos } from '@/utils/admin-todos.mjs'
 import { getUserStaticCount, getMiniProgramTraffic } from '@/api/monitor/online'
 import { formatMetric, businessRows } from '@/utils/mini-dashboard.mjs'
 export default {
   name: 'Index',
-  components: { PanelGroup },
+  components: { PanelGroup, AdminTodoPanel },
   data() {
     return {
       period: '30d', periods: [{ label: '今日下单', value: 'today' }, { label: '昨日下单', value: 'yesterday' }, { label: '近7天下单', value: '7d' }, { label: '近30天下单', value: '30d' }, { label: '全部订单', value: 'all' }],
@@ -60,6 +69,8 @@ export default {
     }
   },
   computed: {
+    showTodos() { return canSeeAdminTodos(this.$store.getters.permissions) },
+    todoSnapshot() { return this.$store.state.adminTodos.summary },
     rangeLabel() { return this.startDate ? `${this.startDate} 至 ${this.endDate}` : (this.period === 'all' ? '全部订单' : '') },
     warnings() {
       return [['unknownStatusCount', '单付款状态待核对'], ['missingPayTimeCount', '单缺少付款时间'], ['missingRefundCount', '单已退款但缺少成功退款记录']].filter(([key]) => Number(this.totals[key]) > 0).map(([key, text]) => `${this.totals[key]} ${text}`)
@@ -99,6 +110,7 @@ export default {
 <style lang="scss" scoped>
 .mini-dashboard { padding: 24px; background: #f5f7fb; min-height: calc(100vh - 84px); min-width: 0; color: #243650; }
 .dashboard-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; h2 { font-size: 22px; margin: 0 0 8px; font-weight: 600; } p { font-size: 13px; color: #8390a3; margin: 0; } }
+.dashboard-todos { margin-bottom: 20px; }
 .dashboard-controls { display: flex; gap: 10px; .el-select { width: 145px; } }
 .traffic-note { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 16px 2px; color: #69798f; font-size: 12px; line-height: 1.8; &.unavailable { color: #936c22; } }
 .summary-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 12px; margin: 0 0 20px; }
