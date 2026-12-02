@@ -46,6 +46,8 @@ public class AppGoodsOrderAfterController extends BaseController
     private IAppGoodsOrderService appGoodsOrderService;
     @Autowired
     private IAppGoodsService appGoodsService;
+    @Autowired
+    private RefundReviewDetails reviewDetails;
 
     /**
      * 查询订单商品售后列表
@@ -95,7 +97,7 @@ public class AppGoodsOrderAfterController extends BaseController
     @ApiOperation("获取订单商品售后详细信息")
     public AjaxResult getInfo(@PathVariable("afterId") Long afterId)
     {
-        return success(appGoodsOrderAfterService.selectAppGoodsOrderAfterByAfterId(afterId));
+        return success(reviewDetails.forApplication(appGoodsOrderAfterService.selectAppGoodsOrderAfterByAfterId(afterId)));
     }
 
     /**

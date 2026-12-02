@@ -483,13 +483,7 @@
       <div v-if="detailLoading" role="status">正在读取订单…</div>
       <div v-else-if="orderDetail" class="order-detail-body">
         <h3>{{ detailGoodsName }}</h3>
-        <dl v-if="detailContacts.length" class="order-contact-line" aria-label="联系人信息">
-          <div v-for="item in detailContacts" :key="item.label" class="order-contact-item">
-            <dt>{{ item.label }}</dt>
-            <dd :class="{ 'order-contact-phone': /号|电话/.test(item.label) }">{{ item.value }}</dd>
-          </div>
-        </dl>
-        <p v-else class="order-contact-line order-contact-empty">未记录联系人信息</p>
+        <order-contact-details :order="orderDetail" />
         <dl class="order-detail-fields">
           <dt>订单号</dt><dd>{{ orderDetail.orderNo || '—' }}</dd>
           <dt>下单时间</dt><dd>{{ parseTime(orderDetail.createTime) || '—' }}</dd>
@@ -671,14 +665,15 @@
 import Treeselect from '@riophae/vue-treeselect'
 import '@riophae/vue-treeselect/dist/vue-treeselect.css'
 import { listApp_goods_category } from '@/api/system/app_goods_category'
-import { goodsOrderQuery, resetGoodsOrderQuery, orderServices, orderEducationSubjects, orderBusinessLabel, orderContactLine } from '@/utils/goods-order-filters.mjs'
+import OrderContactDetails from '@/components/OrderContactDetails'
+import { goodsOrderQuery, resetGoodsOrderQuery, orderServices, orderEducationSubjects, orderBusinessLabel } from '@/utils/goods-order-filters.mjs'
 import { exportQuery } from '@/utils/guanjia.mjs'
 import { checkPermi } from '@/utils/permission'
 import { getApp_activity_order } from '@/api/system/app_activity_order'
 import { listApp_goods_order, listCombinedOrders, getApp_goods_order, delApp_goods_order, addApp_goods_order, updateApp_goods_order, updateTravelStatus } from "@/api/system/app_goods_order";
 export default {
   name: "App_goods_order",
-  components: { Treeselect },
+  components: { Treeselect, OrderContactDetails },
   dicts: ['common_is_not', 'pay_type', 'order_status', 'order_pay_status'],
   data() {
     return {
@@ -795,7 +790,6 @@ export default {
     },
     goodsOnlyExport() { return this.orderScope === 'all' && this.usesCombinedList && !this.canExportActivities },
     educationSubjects() { return orderEducationSubjects(this.categoryRows, this.serviceEntries) },
-    detailContacts() { return this.orderDetail ? orderContactLine(this.orderDetail) : [] },
     scopedCategoryOptions() {
       const entries = this.serviceEntries.filter(entry => !entry.activity && (this.orderScope === 'all' || entry.scope === this.orderScope))
       return entries.map(entry => {
@@ -1052,12 +1046,6 @@ export default {
 .order-date-select { width: 270px; max-width: 100%; }
 .order-detail-body { overflow-wrap: anywhere; }
 .order-detail-body h3 { margin: 0 0 12px; color: #303133; line-height: 1.4; }
-.order-contact-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; margin: 0; padding: 10px 12px; background: #f5f7fa; border-radius: 6px; }
-.order-contact-item { display: flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; }
-.order-contact-item dt { flex: 0 0 auto; color: #606266; }
-.order-contact-item dd { min-width: 0; margin: 0; color: #303133; font-weight: 500; }
-.order-contact-phone { font-variant-numeric: tabular-nums; }
-.order-contact-empty { color: #606266; }
 .order-detail-fields { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 12px; margin: 16px 0 0; }
 .order-detail-fields dt { color: #606266; }
 .order-detail-fields dd { margin: 0; }

@@ -75,6 +75,15 @@ export function reviewQuery(params, tab) {
   return query
 }
 
+// Keep these choices aligned with the mini-program's ReturnDetails form.
+const refundReasonLabels = ['质量问题', '拍错/多拍/不想要', '协商一致退款', '缺货', '未按约定时间发货', '其他']
+export function refundReasonText(refund) {
+  const code = String(refund.refundReason ?? '')
+  const label = /^[0-5]$/.test(code) ? refundReasonLabels[Number(code)] : ''
+  const description = String(refund.reasonDescription ?? '').trim()
+  return [label, description === label ? '' : description].filter(Boolean).join('：') || '未记录'
+}
+
 // An already published listing may be sold out or ended; unrelated edits stay possible.
 export function isNewPublication(previousStatus, nextStatus) {
   return String(previousStatus) !== '1' && String(nextStatus) === '1'

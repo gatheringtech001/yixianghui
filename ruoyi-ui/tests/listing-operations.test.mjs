@@ -64,3 +64,11 @@ test('signup status preserves the start schedule, ignores publication, and skips
   assert.deepEqual(educationSignupStatus({ ...goods, educationExt: {} }), { label: '—', nextEnded: null })
   assert.equal(educationSignupStatus({ ...goods, goodsType: 'hotel' }), null)
 })
+
+test('refund reasons preserve the mini-program choice and the applicant’s explanation', async () => {
+  const { refundReasonText } = await import('../src/utils/listing-operations.mjs')
+  assert.equal(refundReasonText({ refundReason: 0, reasonDescription: '  商品损坏  ' }), '质量问题：商品损坏')
+  assert.equal(refundReasonText({ refundReason: '4' }), '未按约定时间发货')
+  assert.equal(refundReasonText({ refundReason: null, reasonDescription: '活动报名人数调整' }), '活动报名人数调整')
+  assert.equal(refundReasonText({ refundReason: 99 }), '未记录')
+})

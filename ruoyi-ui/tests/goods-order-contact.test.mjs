@@ -22,9 +22,15 @@ test('deduplicates equivalent names and phone formats; falls back to the order d
     [{ label: '手机号', value: '13800000000' }])
 })
 
-test('order details use a viewport-safe dialog and keep each contact label paired with its value', async () => {
+test('order and refund details render the same contact block before any refund actions', async () => {
   const { readFile } = await import('node:fs/promises')
-  const view = await readFile(new URL('../src/views/system/app_goods_order/index.vue', import.meta.url), 'utf8')
-  assert.match(view, /<el-dialog title="订单详情"[^>]+width="min\(600px, calc\(100vw - 24px\)\)"/)
-  assert.match(view, /<dl[^>]+class="order-contact-line"[\s\S]*?<dt>\{\{ item\.label \}\}<\/dt>\s*<dd[^>]*>\{\{ item\.value \}\}<\/dd>[\s\S]*?<\/dl>/)
+  const read = path => readFile(new URL(path, import.meta.url), 'utf8')
+  const orderView = await read('../src/views/system/app_goods_order/index.vue')
+  const refundView = await read('../src/views/system/app_goods_order_after/index.vue')
+  assert.match(orderView, /<el-dialog title="订单详情"[^>]+width="min\(600px, calc\(100vw - 24px\)\)"/)
+  assert.match(refundView, /width="min\(640px, calc\(100vw - 24px\)\)"/)
+  assert.match(orderView, /<order-contact-details :order="orderDetail"\s*\/>/)
+  assert.match(refundView, /<order-contact-details :order="selrow"[^>]*\/>[\s\S]*?<el-button[^>]+@click="approveAudit/)
+  const component = await read('../src/components/OrderContactDetails/index.vue')
+  assert.match(component, /<dl[^>]+class="order-contact-line"[\s\S]*?<dt>\{\{ item\.label \}\}<\/dt>\s*<dd[^>]*>\{\{ item\.value \}\}<\/dd>[\s\S]*?<\/dl>/)
 })

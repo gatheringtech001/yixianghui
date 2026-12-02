@@ -21,6 +21,7 @@ class BookingAdjustmentBoundaryTest {
         @Bean com.ruoyi.system.service.IAppGoodsOrderAfterService afters() { return mock(com.ruoyi.system.service.IAppGoodsOrderAfterService.class); }
         @Bean com.ruoyi.system.service.IAppGoodsOrderService orders() { return mock(com.ruoyi.system.service.IAppGoodsOrderService.class); }
         @Bean com.ruoyi.system.service.IAppGoodsService goods() { return mock(com.ruoyi.system.service.IAppGoodsService.class); }
+        @Bean RefundReviewDetails reviewDetails() { return mock(RefundReviewDetails.class); }
         @Bean(name="ss") PermissionService permissions() { return new PermissionService(); }
     }
     @BeforeEach void request() {
@@ -44,6 +45,7 @@ class BookingAdjustmentBoundaryTest {
                 assertThrows(AccessDeniedException.class, () -> afters.refundPrepay(input));
             }
             assertThrows(AccessDeniedException.class, () -> afters.list(new com.ruoyi.system.domain.AppGoodsOrderAfter()));
+            assertThrows(AccessDeniedException.class, () -> afters.getInfo(1L));
             verifyNoInteractions(service);
             controller.latest("3",1); verify(service).latest("3",1,5);
         }
