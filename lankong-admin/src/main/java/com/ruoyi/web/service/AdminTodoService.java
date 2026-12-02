@@ -111,9 +111,13 @@ public class AdminTodoService {
                                     rs.getTimestamp("event_time"), rs.getBigDecimal("pay_money").movePointLeft(2), false);
                         }, id == null ? new Object[]{cutoff, cutoff} : new Object[]{cutoff, cutoff, id});
             case AFTER_SALE:
-                return db.query("SELECT after_id, status, app_refund_money, create_time FROM app_goods_order_after "
-                        + "WHERE (create_time>=?" + (canReview ? " OR status='0'" : "") + ")"
-                        + (id == null ? "" : " AND after_id=?"),
+                // Legacy goods after-sales do not store a creation time. Keep them discoverable
+                // until read and do not substitute the original order's date for the application.
+                return db.query("SELECT a.after_id, a.status, a.app_refund_money, b.create_time "
+                        + "FROM app_goods_order_after a LEFT JOIN app_booking_adjustment b "
+                        + "ON b.adjustment_id=a.booking_adjustment_id "
+                        + "WHERE (b.create_time IS NULL OR b.create_time>=?" + (canReview ? " OR a.status='0'" : "") + ")"
+                        + (id == null ? "" : " AND a.after_id=?"),
                         (rs, i) -> {
                             long afterId = rs.getLong("after_id");
                             return new Item(kind, afterId, "售后申请 #" + afterId, rs.getTimestamp("create_time"),

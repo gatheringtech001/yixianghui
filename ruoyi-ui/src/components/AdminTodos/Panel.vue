@@ -37,7 +37,7 @@ import { todoLocation } from '@/utils/admin-todos.mjs'
 const options = [
   { key: 'all', label: '全部' },
   { key: 'payment', label: '新收款' },
-  { key: 'afterSale', label: '新售后' },
+  { key: 'afterSale', label: '未读售后' },
   { key: 'approval', label: '待审批' }
 ]
 const icons = { payment: 'el-icon-wallet', afterSale: 'el-icon-refresh-left', consultant: 'el-icon-document-checked' }

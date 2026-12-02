@@ -28,7 +28,8 @@ class AdminTodoServiceTest {
         db = new EmbeddedDatabaseBuilder().generateUniqueName(true).setType(EmbeddedDatabaseType.H2).build();
         jdbc = new JdbcTemplate(db);
         jdbc.execute("create table app_pay_log(log_id bigint primary key, order_type varchar(2), pay_money decimal(12,2), status varchar(2), pay_method varchar(12), create_time timestamp, update_time timestamp)");
-        jdbc.execute("create table app_goods_order_after(after_id bigint primary key, status varchar(2), app_refund_money decimal(12,2), create_time timestamp)");
+        jdbc.execute("create table app_goods_order_after(after_id bigint primary key, status varchar(2), app_refund_money decimal(12,2), booking_adjustment_id bigint)");
+        jdbc.execute("create table app_booking_adjustment(adjustment_id bigint primary key, create_time timestamp)");
         jdbc.execute("create table app_consultant(consultant_id bigint primary key, status varchar(2), create_time timestamp, update_time timestamp)");
         reads = new HashMap<>();
         permissions = new HashSet<>();
@@ -57,7 +58,8 @@ class AdminTodoServiceTest {
     }
 
     @Test void afterSaleAndApprovalAreOneUnreadAndReadingOnlyAffectsTheViewer() {
-        jdbc.execute("insert into app_goods_order_after values (7,'0',500,'2026-10-10 10:00:00')");
+        jdbc.execute("insert into app_booking_adjustment values (4,'2026-10-10 10:00:00')");
+        jdbc.execute("insert into app_goods_order_after values (7,'0',500,4)");
         jdbc.execute("insert into app_consultant values (7,'00','2026-12-02 10:00:00',null)");
         assertEquals(2, snapshot(1, "all").unreadTotal);
         assertEquals(2, snapshot(1, "approval").total);
@@ -74,13 +76,22 @@ class AdminTodoServiceTest {
         permissions.clear();
         permissions.add(AFTER + "list");
         permissions.add(CONSULTANT + "query");
-        jdbc.execute("insert into app_goods_order_after values (1,'0',500,'2026-12-02 10:00:00')");
+        jdbc.execute("insert into app_goods_order_after values (1,'0',500,null)");
         service.markSeen(1, permissions::contains, "afterSale", 1);
         assertTrue(reads.isEmpty());
         assertEquals(0, snapshot(1, "all").unreadTotal);
         permissions.add(AFTER + "query");
         assertEquals(1, snapshot(1, "afterSale").unreadTotal);
         assertEquals(0, snapshot(1, "approval").total);
+    }
+
+    @Test void legacyAfterSalesWithoutATimeRemainDiscoverableWithoutInventingADate() {
+        jdbc.execute("insert into app_goods_order_after values (1,'2',500,null)");
+        AdminTodoService.Snapshot result = snapshot(1, "afterSale");
+        assertEquals(1, result.unreadTotal);
+        assertNull(result.items.get(0).time);
+        service.markSeen(1, permissions::contains, "afterSale", 1);
+        assertEquals(0, snapshot(1, "afterSale").total);
     }
 
     @Test void paginatesPendingAndAdvancesWhenAReceiptIsRead() {
