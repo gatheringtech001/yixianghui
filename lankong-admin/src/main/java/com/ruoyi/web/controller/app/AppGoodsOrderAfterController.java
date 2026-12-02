@@ -7,6 +7,7 @@ import java.util.List;
 import javax.servlet.http.HttpServletResponse;
 
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.framework.web.service.PermissionService;
 import com.ruoyi.system.domain.AppGoods;
 import com.ruoyi.system.service.IAppGoodsOrderService;
 import com.ruoyi.system.service.IAppGoodsService;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.controller.BaseController;
@@ -48,6 +50,10 @@ public class AppGoodsOrderAfterController extends BaseController
     private IAppGoodsService appGoodsService;
     @Autowired
     private RefundReviewDetails reviewDetails;
+    @Autowired
+    private RefundReviewListContacts listContacts;
+    @Autowired
+    private PermissionService permissions;
 
     /**
      * 查询订单商品售后列表
@@ -56,7 +62,8 @@ public class AppGoodsOrderAfterController extends BaseController
     @GetMapping("/list")
    
     @ApiOperation("查询订单商品售后列表")
-    public TableDataInfo list(AppGoodsOrderAfter appGoodsOrderAfter)
+    public TableDataInfo list(AppGoodsOrderAfter appGoodsOrderAfter,
+            @RequestParam(name = "includeContacts", defaultValue = "false") boolean includeContacts)
     {
         startPage();
         List<AppGoodsOrderAfter> list = appGoodsOrderAfterService.selectAppGoodsOrderAfterList(appGoodsOrderAfter);
@@ -70,7 +77,14 @@ public class AppGoodsOrderAfterController extends BaseController
                 }
             }
         }
-        return getDataTable(list);
+        TableDataInfo page = getDataTable(list);
+        // Keep the detail permission boundary for names and full phone numbers.
+        if (includeContacts && list != null && !list.isEmpty()
+                && permissions.hasPermi("system:app_goods_order_after:query"))
+        {
+            page.setRows(listContacts.rows(list));
+        }
+        return page;
     }
 
     /**

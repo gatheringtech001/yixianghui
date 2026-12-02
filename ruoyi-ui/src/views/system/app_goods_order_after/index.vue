@@ -122,14 +122,34 @@
     <el-row :gutter="10" class="mb8"><el-col :span="1.5"><el-button type="warning" plain icon="el-icon-download" size="mini" @click="handleExport" v-hasPermi="['system:app_goods_order_after:export']">导出</el-button></el-col><right-toolbar :showSearch.sync="showSearch" @queryTable="getList"/></el-row>
 
     <el-table class="listing-desktop" v-loading="loading" :data="app_goods_order_afterList">
-      <el-table-column label="申请" min-width="250"><template slot-scope="{row}"><strong>{{ row.goodsName || businessLabel(row.businessType) }}</strong><small class="listing-secondary">{{ row.outOrderNo || '申请 #' + row.afterId }}</small></template></el-table-column>
+      <el-table-column label="申请" min-width="250">
+        <template slot-scope="{row}">
+          <strong>{{ row.goodsName || businessLabel(row.businessType) }}</strong>
+          <small class="listing-secondary">{{ row.outOrderNo || '申请 #' + row.afterId }}</small>
+          <order-contact-details v-if="row.contact" :order="row.contact" compact />
+        </template>
+      </el-table-column>
       <el-table-column label="类型" width="145"><template slot-scope="{row}">{{ businessLabel(row.businessType) }}</template></el-table-column>
       <el-table-column label="申请退款" width="115"><template slot-scope="{row}">¥{{ money(row.appRefundMoney == null ? row.goodsMoney : row.appRefundMoney) }}</template></el-table-column>
       <el-table-column label="状态" width="120"><template slot-scope="{row}"><el-tag :type="statusColor(row.status)" size="small">{{ statusText(row.status) }}</el-tag></template></el-table-column>
       <el-table-column label="申请顺序" width="100"><template slot-scope="{row}">#{{ row.afterId }}</template></el-table-column>
       <el-table-column label="操作" width="140" align="right"><template slot-scope="{row}"><el-button :type="String(row.status) === '0' ? 'primary' : 'default'" size="mini" @click="handleInfo(row)" v-hasPermi="['system:app_goods_order_after:edit']">{{ String(row.status) === '0' ? '处理申请' : '查看详情' }}</el-button></template></el-table-column>
     </el-table>
-    <div v-loading="loading" class="listing-mobile"><article v-for="row in app_goods_order_afterList" :key="row.afterId" class="listing-mobile-card"><div class="listing-mobile-heading"><strong>{{ row.goodsName || businessLabel(row.businessType) }}</strong><el-tag :type="statusColor(row.status)" size="mini">{{ statusText(row.status) }}</el-tag></div><p>{{ row.outOrderNo || '申请 #' + row.afterId }}</p><p>申请退款 ¥{{ money(row.appRefundMoney == null ? row.goodsMoney : row.appRefundMoney) }} · {{ businessLabel(row.businessType) }}</p><div class="listing-mobile-actions"><el-button type="primary" size="mini" @click="handleInfo(row)" v-hasPermi="['system:app_goods_order_after:edit']">{{ String(row.status) === '0' ? '处理申请' : '查看详情' }}</el-button></div></article><el-empty v-if="!loading && !app_goods_order_afterList.length" :description="reviewTab === 'pending' ? '暂无待处理申请' : '暂无记录'"/></div>
+    <div v-loading="loading" class="listing-mobile">
+      <article v-for="row in app_goods_order_afterList" :key="row.afterId" class="listing-mobile-card">
+        <div class="listing-mobile-heading">
+          <strong>{{ row.goodsName || businessLabel(row.businessType) }}</strong>
+          <el-tag :type="statusColor(row.status)" size="mini">{{ statusText(row.status) }}</el-tag>
+        </div>
+        <p>{{ row.outOrderNo || '申请 #' + row.afterId }}</p>
+        <order-contact-details v-if="row.contact" :order="row.contact" compact />
+        <p>申请退款 ¥{{ money(row.appRefundMoney == null ? row.goodsMoney : row.appRefundMoney) }} · {{ businessLabel(row.businessType) }}</p>
+        <div class="listing-mobile-actions">
+          <el-button type="primary" size="mini" @click="handleInfo(row)" v-hasPermi="['system:app_goods_order_after:edit']">{{ String(row.status) === '0' ? '处理申请' : '查看详情' }}</el-button>
+        </div>
+      </article>
+      <el-empty v-if="!loading && !app_goods_order_afterList.length" :description="reviewTab === 'pending' ? '暂无待处理申请' : '暂无记录'"/>
+    </div>
 
     <pagination
       v-show="total>0"
@@ -376,7 +396,7 @@ export default {
       const requestId = this.reviewRequestId = (this.reviewRequestId || 0) + 1;
       const tab = this.reviewTab;
       this.loading = true;
-      listApp_goods_order_after(reviewQuery(this.queryParams, this.reviewTab)).then(response => {
+      listApp_goods_order_after({ ...reviewQuery(this.queryParams, tab), includeContacts: true }).then(response => {
         if (requestId !== this.reviewRequestId) return;
         this.app_goods_order_afterList = response.rows;
         this.total = response.total;
