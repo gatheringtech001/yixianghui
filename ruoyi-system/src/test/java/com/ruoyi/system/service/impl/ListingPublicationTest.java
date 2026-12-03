@@ -46,13 +46,13 @@ class ListingPublicationTest {
     }
 
     @Test void publicationAndUnpublicationPreserveAllContentAndStock() {
-        assertEquals(1, tx.execute(s -> service.changeGoods(1L, "0", "1")));
+        assertEquals(1, tx.<Integer>execute(s -> service.changeGoods(1L, "0", "1")));
         assertEquals("1", jdbc.queryForObject("select status from app_goods where goods_id=1", String.class));
         assertEquals("原正文", jdbc.queryForObject("select content from app_goods where goods_id=1", String.class));
         assertEquals("原特色", jdbc.queryForObject("select content from app_goods_related where goods_id=1", String.class));
         assertEquals(10, jdbc.queryForObject("select stock from app_goods where goods_id=1", Integer.class));
         assertEquals(1, evicted.size());
-        assertEquals(1, tx.execute(s -> service.changeGoods(1L, "1", "0")));
+        assertEquals(1, tx.<Integer>execute(s -> service.changeGoods(1L, "1", "0")));
         assertEquals("0", jdbc.queryForObject("select status from app_goods where goods_id=1", String.class));
     }
 
@@ -68,14 +68,14 @@ class ListingPublicationTest {
         jdbc.update("update app_goods set stock=0");
         assertThrows(ServiceException.class, () -> tx.execute(s -> service.changeGoods(1L, "0", "1")));
         jdbc.update("update app_goods set status='1',goods_cover=''");
-        assertEquals(1, tx.execute(s -> service.changeGoods(1L, "1", "0")));
+        assertEquals(1, tx.<Integer>execute(s -> service.changeGoods(1L, "1", "0")));
     }
 
     @Test void multispecRequiresAnActivePricedStockedSku() {
         jdbc.update("update app_goods set is_sku=1,goods_type='travel'");
         assertThrows(ServiceException.class, () -> tx.execute(s -> service.changeGoods(1L, "0", "1")));
         jdbc.update("insert into app_goods_sku(goods_id,status,price,stock) values(1,'1',100,2)");
-        assertEquals(1, tx.execute(s -> service.changeGoods(1L, "0", "1")));
+        assertEquals(1, tx.<Integer>execute(s -> service.changeGoods(1L, "0", "1")));
     }
 
     @Test void paidAndExpiredOrFullActivitiesAreCheckedBeforePublication() {
@@ -86,7 +86,7 @@ class ListingPublicationTest {
         jdbc.update("update app_activity set activity_end_time=null,sign_count='10'");
         assertThrows(ServiceException.class, () -> tx.execute(s -> service.changeActivity(2L, "0", "1")));
         jdbc.update("update app_activity set max_count='0'");
-        assertEquals(1, tx.execute(s -> service.changeActivity(2L, "0", "1")));
+        assertEquals(1, tx.<Integer>execute(s -> service.changeActivity(2L, "0", "1")));
     }
 
     @Test void travelOptionPricesDoNotRequireSkuStockAndDisabledParentsNeverQualify() {
@@ -95,7 +95,7 @@ class ListingPublicationTest {
         jdbc.update("insert into app_goods_sku values(1,'1',0,0,11,'202','10')");
         assertThrows(ServiceException.class, () -> tx.execute(s -> service.changeGoods(1L, "0", "1")));
         jdbc.update("insert into app_goods_sku_option values(1,11,'302','745')");
-        assertEquals(1, tx.execute(s -> service.changeGoods(1L, "0", "1")));
+        assertEquals(1, tx.<Integer>execute(s -> service.changeGoods(1L, "0", "1")));
         jdbc.update("update app_goods set status='0'");
         jdbc.update("update app_goods_sku set status='0' where sku_id=10");
         assertThrows(ServiceException.class, () -> tx.execute(s -> service.changeGoods(1L, "0", "1")));
@@ -104,7 +104,7 @@ class ListingPublicationTest {
     @Test void explicitlyUnlimitedCoursesDoNotNeedFabricatedStock() {
         jdbc.update("update app_goods set stock=0");
         jdbc.update("insert into app_goods_education_ext values(1,0)");
-        assertEquals(1, tx.execute(s -> service.changeGoods(1L, "0", "1")));
+        assertEquals(1, tx.<Integer>execute(s -> service.changeGoods(1L, "0", "1")));
         assertEquals(0, jdbc.queryForObject("select stock from app_goods where goods_id=1", Integer.class));
     }
 
