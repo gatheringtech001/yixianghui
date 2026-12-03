@@ -40,6 +40,9 @@ class CoursePaidSignupMapperTest {
             s.execute(ddl.substring(0, ddl.length() - 1) + ")");
             s.execute("create table sys_dept(dept_id bigint,dept_name varchar(100))");
             s.execute("create table app_goods_order(goods_id bigint,goods_count bigint,pay_status varchar(1),status varchar(1))");
+            // The shared list query also joins optional hotel catalog sections.
+            s.execute("create table app_goods_related(id bigint primary key, goods_id bigint, section_id varchar(100),"
+                    + " section_name varchar(100), content text, sort_order int)");
             s.execute("insert into app_goods(goods_id,goods_type,sale_count) values (1,'education','99'),(2,'education','0'),(3,'online','15')");
             s.execute("insert into app_goods_order values (1,2,'1','1'),(1,3,'1','3'),(1,9,'0','0'),(1,8,'1','2'),(1,7,'4','4'),(1,6,'3','1'),(3,10,'1','1')");
         }

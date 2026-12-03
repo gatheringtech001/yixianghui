@@ -2,6 +2,8 @@ package com.ruoyi.system.service.impl;
 
 import java.math.BigDecimal;
 import java.nio.file.Paths;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.*;
 import com.ruoyi.common.exception.ServiceException;
@@ -28,11 +30,14 @@ class BookingAdjustmentTest {
     private GoodsRefundGateway refunds;
     private GoodsRefundReviewService reviews;
     private javax.sql.DataSource source;
+    private Connection keepAlive;
     private IAppGoodsOrderService goodsOrders;
 
-    @BeforeEach void setup() {
+    @BeforeEach void setup() throws SQLException {
         // MySQL CAST(... AS BINARY) has variable length; H2 otherwise defaults to BINARY(1).
-        source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;VARIABLE_BINARY=TRUE;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;VARIABLE_BINARY=TRUE;DATABASE_TO_LOWER=TRUE", "sa", "");
+        // Keep the database alive across independent JDBC connections until teardown.
+        keepAlive = source.getConnection();
         db = new JdbcTemplate(source);
         db.execute("CREATE TABLE app_activity(activity_id BIGINT PRIMARY KEY,status VARCHAR(1),sign_end_time VARCHAR(40),max_count VARCHAR(20),sign_count VARCHAR(20))");
         db.execute("CREATE TABLE app_activity_order(order_id BIGINT PRIMARY KEY,user_id BIGINT,activity_id BIGINT,sign_count INT,status VARCHAR(1),pay_status VARCHAR(1),pay_money DECIMAL(10,2),money_payable DECIMAL(10,2),order_no VARCHAR(100))");
@@ -60,7 +65,11 @@ class BookingAdjustmentTest {
         when(refunds.createAllocation(anyMap())).thenAnswer(call -> refund(call.getArgument(0), Status.PROCESSING));
     }
 
-    @AfterEach void close() { db.execute("SHUTDOWN"); }
+    @AfterEach void close() throws SQLException {
+        if (keepAlive != null) {
+            keepAlive.close();
+        }
+    }
 
     @Test void pendingReservationsMatchExactPaymentReferenceAndBusinessType() {
         db.update("INSERT INTO app_activity_order VALUES (2,5,7,3,'0','0',0,30,'Pending-AbC')");
