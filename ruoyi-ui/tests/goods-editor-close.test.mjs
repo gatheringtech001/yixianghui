@@ -13,7 +13,7 @@ const context = {
   publicationIssues,
   addApp_goods: async payload => { writes.push(['add', payload]) },
   updateApp_goods: async payload => { writes.push(['edit', payload]) },
-  Treeselect: {}, ListingPreview: {}, EducationSignupStatus: {}, publicationLabel: () => '',
+  Treeselect: {}, ListingPreview: {}, EducationSignupStatus: {}, TravelSkuTable: {}, publicationLabel: () => '',
   getApp_goods: async () => ({ data: {
     goodsId: 7, goodsName: '原商品', goodsType: 'education', status: '0',
     features: [{ sectionId: 'course_content', sectionName: '课程内容', content: '<p>原内容</p>' }],

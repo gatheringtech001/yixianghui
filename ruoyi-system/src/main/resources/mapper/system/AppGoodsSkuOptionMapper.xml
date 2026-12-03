@@ -103,4 +103,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             #{optionId}
         </foreach>
     </delete>
+    <delete id="deleteOptionsForSku">
+        delete from app_goods_sku_option where goods_id = #{goodsId} and sku_id = #{skuId}
+    </delete>
 </mapper>

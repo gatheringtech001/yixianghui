@@ -298,14 +298,17 @@
         <!--          </el-radio-group>-->
         <!--        </el-form-item>-->
         <el-card class="box-card" style="margin-top: 20px;" v-if="form.isSku === 1 && !isEducationGoods">
-          <div slot="header" class="clearfix">
+          <div slot="header" class="sku-card-header">
             <span>规格管理</span>
-            <el-button style="float: right;" type="primary" size="mini" @click="handleAddSku">
+            <el-button type="primary" size="mini" @click="handleAddSku">
               添加规格
             </el-button>
           </div>
 
+          <travel-sku-table v-if="isTravelSkuEditor" :skus="skuList" @move="moveSku"
+                            @edit="handleEditSku" @options="handleManageOptions" @remove="removeSku" />
           <el-table
+            v-else
             :data="skuTreeData"
             border
             style="width: 100%"
@@ -466,7 +469,8 @@
       </div>
     </el-dialog>
     <!-- SKU编辑对话框 -->
-    <el-dialog :title="skuDialogTitle" :visible.sync="skuDialogVisible" width="600px">
+    <el-dialog :title="skuDialogTitle" :visible.sync="skuDialogVisible" width="600px"
+               :custom-class="isTravelSkuEditor ? 'travel-sku-dialog' : ''">
       <el-form ref="skuForm" :model="currentSku" :rules="skuRules" label-width="100px">
         <el-form-item label="父级规格" prop="parSkuId">
           <el-select v-model="currentSku.parSkuId" placeholder="请选择父级规格" clearable>
@@ -478,7 +482,7 @@
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="规格名称" prop="skuName">
+        <el-form-item v-if="!editingTravelSku" label="规格名称" prop="skuName">
           <el-input v-model="currentSku.skuName" placeholder="请输入规格名称"/>
         </el-form-item>
         <el-form-item label="规格类型" prop="skuType">
@@ -491,21 +495,29 @@
         <el-form-item label="规格编码" prop="skuCode">
           <el-input v-model="currentSku.skuCode" placeholder="请输入规格编码"/>
         </el-form-item>
-        <el-form-item label="售价" prop="price">
+        <el-form-item v-if="!editingTravelSku" label="售价" prop="price">
           <el-input v-model="currentSku.price" placeholder="请输入售价">
             <template slot="append">元</template>
           </el-input>
         </el-form-item>
-        <el-form-item label="库存" prop="stock">
+        <el-form-item v-if="!editingTravelSku" label="库存" prop="stock">
           <el-input v-model="currentSku.stock" placeholder="请输入库存数量"/>
         </el-form-item>
-        <el-form-item label="库存单位" prop="stockUnit">
+        <el-form-item v-if="!editingTravelSku" label="库存单位" prop="stockUnit">
           <el-input v-model="currentSku.stockUnit" placeholder="请输入库存单位"/>
         </el-form-item>
-        <el-form-item label="排序" prop="sortOrder">
+        <el-form-item v-if="!isTravelSkuEditor" label="排序" prop="sortOrder">
           <el-input-number v-model="currentSku.sortOrder" :min="1"/>
         </el-form-item>
-        <el-form-item label="状态" prop="status">
+        <el-form-item v-if="isTravelSkuEditor" label="有效期开始" prop="validTime">
+          <el-date-picker v-model="currentSku.validTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss"
+                          placeholder="不限" @change="setSkuValidity('clearValidTime', $event)" />
+        </el-form-item>
+        <el-form-item v-if="isTravelSkuEditor" label="有效期结束" prop="invalidTime">
+          <el-date-picker v-model="currentSku.invalidTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss"
+                          placeholder="不限" @change="setSkuValidity('clearInvalidTime', $event)" />
+        </el-form-item>
+        <el-form-item v-if="!editingTravelSku" label="状态" prop="status">
           <el-switch
             v-model="currentSku.status"
             active-value="1"
@@ -522,7 +534,8 @@
     </el-dialog>
 
     <!-- SKU属性选项管理对话框 -->
-    <el-dialog title="规格属性管理" :visible.sync="optionDialogVisible" width="800px" :before-close="handleOptionDialogClose">
+    <el-dialog title="规格属性管理" :visible.sync="optionDialogVisible" width="800px" :before-close="handleOptionDialogClose"
+               :custom-class="isTravelSkuEditor ? 'travel-sku-dialog' : ''">
       <div slot="title">
         规格属性管理 - {{ currentSku.skuName }}
       </div>
@@ -576,7 +589,8 @@
     </el-dialog>
 
     <!-- 属性选项编辑对话框 -->
-    <el-dialog :title="optionDialogTitle" :visible.sync="optionEditDialogVisible" width="500px">
+    <el-dialog :title="optionDialogTitle" :visible.sync="optionEditDialogVisible" width="500px"
+               :custom-class="isTravelSkuEditor ? 'travel-sku-dialog' : ''">
       <el-form ref="optionForm" :model="currentOption" :rules="optionRules" label-width="100px">
         <el-form-item label="选项名称" prop="optionName">
           <el-input v-model="currentOption.optionName" placeholder="请输入选项名称"/>
@@ -648,6 +662,8 @@ import { exportQuery } from '@/utils/guanjia.mjs'
 import { listApp_goods, getApp_goods, delApp_goods, addApp_goods, updateApp_goods, changeGoodsPublication, changeEducationSignup } from "@/api/system/app_goods";
 import ListingPreview from '@/components/ListingPreview'
 import EducationSignupStatus from './EducationSignupStatus.vue'
+import TravelSkuTable from './TravelSkuTable.vue'
+import { reorderTravelSkus, travelSkuRows, travelSkuValidation } from './travel-sku.mjs'
 import { publicationIssues, publicationLabel, treeLabel, isNewPublication } from '@/utils/listing-operations.mjs'
 import '@/assets/styles/listing-operations.css'
 import Treeselect from "@riophae/vue-treeselect";
@@ -673,7 +689,7 @@ export default {
   name: "App_goods",
   dicts: ['common_is_not', 'award_type', 'goods_status', 'goods_type'],
   components: {
-    Treeselect, ListingPreview, EducationSignupStatus
+    Treeselect, ListingPreview, EducationSignupStatus, TravelSkuTable
   },
   data() {
     return {
@@ -683,6 +699,7 @@ export default {
       goodsId: null,
       goodsInfo: {},
       skuList: [],
+      removedSkuIds: [],
       parentSkuOptions: [], // 确保初始化
       // SKU编辑对话框
       skuDialogVisible: false,
@@ -847,6 +864,12 @@ export default {
     isEducationGoods() {
       return this.form.goodsType === 'education';
     },
+    isTravelSkuEditor() {
+      return this.form.goodsType === 'hotel';
+    },
+    editingTravelSku() {
+      return this.isTravelSkuEditor && Boolean(this.currentSku.skuId)
+    },
     showFeatureSection() {
       return this.form.isSku === 1 || this.isEducationGoods;
     },
@@ -944,6 +967,14 @@ export default {
           const pricing = ['price', 'vipPrice', 'stock', 'unit', 'isSku', 'isFree', 'maxCount', 'activityTime', 'signEndTime', 'activityEndTime', 'address']
           this.editSection = pricing.includes(field) ? 'pricing' : 'basic'
           return
+        }
+        if (this.isTravelSkuEditor && this.form.isSku === 1) {
+          const skuError = travelSkuValidation(this.skuList, this.form.optionList)
+          if (skuError) {
+            this.editSection = 'pricing'
+            this.$modal.msgError(skuError)
+            return
+          }
         }
         if (isNewPublication(this.initialPublicationStatus, this.form.status)) {
           const issues = publicationIssues(this.form, 'goods', this.skuList)
@@ -1055,22 +1086,10 @@ export default {
     },
     // 构建父级SKU选项
     buildParentSkuOptions() {
-      // 只选择根级SKU（parSkuId为0）和当前编辑的SKU除外的SKU作为父级选项
-      console.log('=== buildParentSkuOptions 开始 ===');
-      console.log('skuList:', JSON.parse(JSON.stringify(this.skuList)));
-      console.log('currentSku.skuId:', this.currentSku.skuId);
-
-      this.parentSkuOptions = this.skuList.filter(sku => {
-        const isRoot = sku.parSkuId === 0 || sku.parSkuId === '0' || !sku.parSkuId;
-        const isNotSelf = !this.currentSku.skuId || sku.skuId !== this.currentSku.skuId;
-
-        console.log(`SKU: ${sku.skuName}, parSkuId: ${sku.parSkuId}, isRoot: ${isRoot}, isNotSelf: ${isNotSelf}`);
-
-        return isRoot && isNotSelf;
-      });
-
-      console.log('过滤后的 parentSkuOptions:', JSON.parse(JSON.stringify(this.parentSkuOptions)));
-      console.log('=== buildParentSkuOptions 结束 ===');
+      const currentId = String(this.currentSku.skuId)
+      const hasChildren = this.isTravelSkuEditor && this.skuList.some(sku => String(sku.parSkuId) === currentId)
+      this.parentSkuOptions = hasChildren ? [] : this.skuList.filter(sku =>
+        (!sku.parSkuId || String(sku.parSkuId) === '0') && String(sku.skuId) !== currentId)
     },
     // 构建SKU树状结构
     buildSkuTree(skuList) {
@@ -1112,6 +1131,12 @@ export default {
     addSkuToList() {
       this.$refs['skuForm'].validate(valid => {
         if (valid) {
+          if (this.isTravelSkuEditor && this.currentSku.validTime && this.currentSku.invalidTime &&
+              this.currentSku.validTime > this.currentSku.invalidTime) {
+            this.$modal.msgError('有效期结束不能早于开始')
+            return
+          }
+          if (this.isTravelSkuEditor && !this.currentSku.parSkuId) this.currentSku.parSkuId = 0
           if (this.currentSku.skuId) {
             // 编辑模式 - 更新现有SKU
             const index = this.skuList.findIndex(item => item.skuId === this.currentSku.skuId);
@@ -1179,6 +1204,7 @@ export default {
         skuType: '201',
         skuCode: '',
         parSkuId: 0,
+        ...(this.isTravelSkuEditor ? { stock: 999 } : {}),
         sortOrder: 0,
         status: '1',
         validTime: null,
@@ -1215,8 +1241,30 @@ export default {
       const enabled = this.isSkuStatusEnabled(sku.status);
       return { ...sku, status: enabled ? '1' : '0' };
     },
+    moveSku(fromId, toId, after) {
+      const reordered = reorderTravelSkus(this.skuList, fromId, toId, after)
+      if (reordered === this.skuList) return
+      reordered.forEach((sku, index) => this.$set(sku, 'sortOrder', index + 1))
+      this.skuList = reordered
+    },
+    setSkuValidity(key, value) {
+      this.$set(this.currentSku, 'params', { ...this.currentSku.params, [key]: !value })
+    },
     // 删除SKU
     removeSku(row) {
+      if (this.isTravelSkuEditor) {
+        if (this.skuList.some(sku => String(sku.parSkuId) === String(row.skuId))) {
+          this.$modal.msgError('请先处理该规格下的子规格')
+          return
+        }
+        this.$modal.confirm('确认移除规格「' + row.skuName + '」？保存时，需要保留给历史订单的规格会停用。').then(() => {
+          const index = this.skuList.findIndex(sku => sku.skuId === row.skuId)
+          if (index < 0) return
+          this.skuList.splice(index, 1)
+          if (!String(row.skuId).startsWith('temp_')) this.removedSkuIds.push(row.skuId)
+        }).catch(() => {})
+        return
+      }
       this.$modal.confirm('确认要删除规格 "' + row.skuName + '" 吗？').then(() => {
         const index = this.skuList.findIndex(item => item.skuId === row.skuId);
         if (index !== -1) {
@@ -1489,7 +1537,7 @@ export default {
         features[key] = contentValue(this.form.features[key])
       }
       const form = { ...this.form, features, content: contentValue(this.form.content) }
-      return JSON.stringify([form, this.skuList, this.featureTabs],
+      return JSON.stringify([form, this.skuList, this.featureTabs, this.removedSkuIds],
         (key, value) => value == null || value === '' ? null : value)
     },
     openListingEditor(title) {
@@ -1563,6 +1611,7 @@ export default {
       this.featureTabs = []; // 清空特色标签
       this.activeFeatureTab = ''; // 重置激活的标签页
       this.skuList = [];
+      this.removedSkuIds = [];
       this.currentSku = {
         skuId: null,
         goodsId: null,
@@ -1731,6 +1780,15 @@ export default {
       if (this.saving) return;
       this.$refs["form"].validate(valid => {
         if (valid) {
+          const travelSkus = this.isTravelSkuEditor && this.form.isSku === 1
+          const skuDraft = travelSkus ? travelSkuRows(this.skuList).map(row => row.sku) : this.skuList
+          const skuError = travelSkus && travelSkuValidation(skuDraft, this.form.optionList)
+          if (skuError) {
+            this.previewVisible = false
+            this.editSection = 'pricing'
+            this.$modal.msgError(skuError)
+            return
+          }
           // 整合所有数据（商品信息、SKU列表、商品特色）
           // 轁换 features 数据结构
           const featureList = [];
@@ -1749,7 +1807,7 @@ export default {
             });
           }
           // 处理SKU列表，将临时ID替换为null
-          const processedSkuList = this.skuList.map(sku => {
+          const processedSkuList = skuDraft.map((sku, index) => {
             // 确保options字段存在且为数组
 
             // 处理临时ID
@@ -1781,8 +1839,9 @@ export default {
 
             return {
               ...sku,
+              ...(travelSkus ? { sortOrder: index + 1 } : {}),
               skuId: processedSkuId,
-              parSkuId: processedParSkuId,
+              parSkuId: travelSkus && !thetmpParSkuId.startsWith('temp_') ? (processedParSkuId || 0) : processedParSkuId,
               tmpSkuId: thetmpSkuId,
               tmpParSkuId: thetmpParSkuId,
               options: processedOptions
@@ -1793,6 +1852,7 @@ export default {
             optionList: this.isEducationGoods ? [] : processedSkuList,
             features: featureList
           };
+          if (travelSkus && this.removedSkuIds.length) formData.removedSkuIds = [...this.removedSkuIds]
           if (this.isEducationGoods) {
             const ext = formData.educationExt || this.createDefaultEducationExt()
             formData.educationExt = { ...ext, signupEnd: ext.signupEnd || '' }
@@ -1836,6 +1896,7 @@ export default {
 };
 </script>
 <style scoped>
+.sku-card-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; white-space: nowrap; }
 .listing-mobile-signup { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
 .listing-mobile-actions { flex-wrap: wrap; }
 .filter-card {
@@ -1921,5 +1982,13 @@ export default {
   font-size: 12px;
   color: #999;
   margin-top: 5px;
+}
+</style>
+<style>
+.travel-sku-dialog { max-width: calc(100vw - 24px); }
+.travel-sku-dialog .el-date-editor.el-input, .travel-sku-dialog .el-select { max-width: 100%; }
+@media (max-width: 600px) {
+  .travel-sku-dialog .el-dialog__body { padding: 12px; }
+  .travel-sku-dialog .el-radio { margin-right: 12px; }
 }
 </style>
