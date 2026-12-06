@@ -84,6 +84,64 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <select id="selectRetailGoodsForUpdate" parameterType="Long" resultMap="AppGoodsResult">
         <include refid="selectAppGoodsVo"/> WHERE goods_id=#{goodsId} FOR UPDATE
     </select>
+    <!-- Search the same first overview that the card receives, not all related sections.
+         Keep table boundaries while stripping nested HTML, then read only the value cell. -->
+    <sql id="catalogOverviewSearchValue"><![CDATA[
+        regexp_replace(
+            regexp_substr(
+                regexp_replace(catalog_base.content,
+                    '(?is)<(?:script|style)(?=[[:space:]>])[^>]*>.*?</(?:script|style)>|<(?!/?t[rdh](?=[[:space:]>]))[^>]*>|&nbsp;|&#160;', ' '),
+                '(?is)<tr[^>]*>[[:space:]]*<t[dh][^>]*>[[:space:]]*(?:${heading})[[:space:]：:]*</t[dh]>[[:space:]]*<t[dh][^>]*>[^<]*</t[dh]>[[:space:]]*</tr>'),
+            '(?is)^.*?</t[dh]>[[:space:]]*<t[dh][^>]*>|</t[dh]>[[:space:]]*</tr>$', '')
+    ]]></sql>
+
+    <sql id="catalogTravelBasePath">
+        json_extract(case when json_valid(g.attr_values) then g.attr_values end, '${path}')
+    </sql>
+
+    <sql id="catalogTravelBaseSearchValue">
+        case when json_type(<include refid="catalogTravelBasePath"><property name="path" value="$.travelBase.v"/></include>)
+                    in ('INTEGER', 'DOUBLE')
+              and cast(json_unquote(<include refid="catalogTravelBasePath"><property name="path" value="$.travelBase.v"/></include>) as double) = 1
+              and json_type(<include refid="catalogTravelBasePath"/>) = 'STRING'
+             then json_unquote(<include refid="catalogTravelBasePath"/>)
+        end
+    </sql>
+
+    <sql id="catalogAltitudeSearchValue">
+        regexp_replace(regexp_replace(regexp_replace(
+            regexp_substr(trim(<include refid="${valueRef}"/>), '(?s)^(?=.*[[:digit:]]).+$'),
+            '^(?:海拔[：:[:space:]]*)?', '海拔'), '[[:space:]]+米', '米'),
+            '(?is)^(?!.*(?:米|m(?![[:alnum:]_])))(.*)$', '$1米')
+    </sql>
+
+    <sql id="catalogHotelKeywordMatch">
+        (g.goods_type = 'hotel' and (
+            locate(#{goodsName}, json_unquote(case when json_valid(g.tags) then g.tags end)) &gt; 0
+            or locate(#{goodsName}, replace(replace(replace(replace(
+                <include refid="catalogOverviewSearchValue"><property name="heading" value="标[[:space:]]*签"/></include>,
+                '&amp;amp;', '&amp;'), '&amp;quot;', '"'), '&amp;apos;', char(39)), '&amp;#39;', char(39))) &gt; 0
+            or locate(#{goodsName}, regexp_replace(
+                <include refid="catalogOverviewSearchValue">
+                    <property name="heading" value="开业[[:space:]]*[/／][[:space:]]*装修|开业(?:时间)?"/>
+                </include>, '[[:space:]]*([年月日])[[:space:]]*', '$1')) &gt; 0
+            or locate(#{goodsName}, regexp_replace(
+                <include refid="catalogOverviewSearchValue"><property name="heading" value="装修(?:时间)?"/></include>,
+                '[[:space:]]*([年月日])[[:space:]]*', '$1')) &gt; 0
+            or locate(#{goodsName}, <include refid="catalogAltitudeSearchValue">
+                <property name="valueRef" value="catalogOverviewSearchValue"/>
+                <property name="heading" value="海拔(?:高度)?"/>
+            </include>) &gt; 0
+            or locate(#{goodsName}, regexp_replace(
+                <include refid="catalogTravelBaseSearchValue"><property name="path" value="$.travelBase.year"/></include>,
+                '[[:space:]]*([年月日])[[:space:]]*', '$1')) &gt; 0
+            or locate(#{goodsName}, <include refid="catalogAltitudeSearchValue">
+                <property name="valueRef" value="catalogTravelBaseSearchValue"/>
+                <property name="path" value="$.travelBase.altitude"/>
+            </include>) &gt; 0
+        ))
+    </sql>
+
     <select id="selectEducationGoodsIdForUpdate" parameterType="Long" resultType="long">
         select goods_id from app_goods where goods_id = #{goodsId} and goods_type = 'education' for update
     </select>
@@ -113,9 +171,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
                  )</if>
             <if test="goodsName != null  and goodsName != ''">
                 and (
-                    g.goods_name like concat('%', #{goodsName}, '%')
-                    or g.tags like concat('%', #{goodsName}, '%')
-                    or g.description like concat('%', #{goodsName}, '%')
+                    locate(#{goodsName}, g.goods_name) &gt; 0
+                    or locate(#{goodsName}, g.tags) &gt; 0
+                    or locate(#{goodsName}, g.description) &gt; 0
+                    or <include refid="catalogHotelKeywordMatch"/>
                 )
             </if>
             <if test="tags != null  and tags != ''"> and g.tags like concat('%', #{tags}, '%')</if>
