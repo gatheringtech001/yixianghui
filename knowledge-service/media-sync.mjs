@@ -10,7 +10,7 @@ import { prepareImageIndex } from './image-index.mjs';
 import { currentImageIndex } from './image-index.mjs';
 import { FeishuSource } from './service.mjs';
 import { LunaImagePolicyBlocked, LunaVideoPolicyBlocked, LunaReranker } from './luna.mjs';
-import { prepareVideoIndex, currentVideoIndex, releaseVideoSource, videoSourceIdentity } from './video-index.mjs';
+import { prepareVideoIndex, currentVideoIndex, releaseVideoSource, videoSourceIdentity, buildVideoCacheDirectory } from './video-index.mjs';
 import { mediaDescriptor } from './preview.mjs';
 
 const policyReason = kind => kind === 'image' ? 'foundry_image_content_policy'
@@ -162,8 +162,9 @@ export async function releasePublishedVideoSources({ snapshot, manifest, indexed
   return stats;
 }
 
-export async function syncMedia({ snapshot, store, models, manifestFile, visualTagsDirectory, releaseVideoCache,
+export async function syncMedia({ snapshot, store, models, manifestFile, visualTagsDirectory, releaseVideoCache, videoSourceCache,
   videoIndexer = point => prepareVideoIndex(point, {
+    sourceCache: videoSourceCache,
     source: new FeishuSource({ appId: process.env.FEISHU_APP_ID, appSecret: process.env.FEISHU_APP_SECRET }),
     labeler: new LunaReranker({ url: process.env.LUNA_RERANK_URL, apiKey: process.env.LUNA_RERANK_KEY, model: process.env.LUNA_RERANK_MODEL }),
   }),
@@ -448,7 +449,11 @@ export function formatMediaPublicationReceipt(receipt, compact = false) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const bytes = await fs.readFile(process.argv[2], "utf8");
   const snapshot = JSON.parse(bytes);
-  const result = await syncMedia({ snapshot, releaseVideoCache: releaseVideoSource,
+  // Old in-flight ARM publisher commands keep their original path. New
+  // commands opt in for both downloads and verified release.
+  const videoSourceCache = process.argv.includes('--video-cache-on-build-disk') ? buildVideoCacheDirectory : undefined;
+  const result = await syncMedia({ snapshot, videoSourceCache,
+    releaseVideoCache: payload => releaseVideoSource(payload, undefined, videoSourceCache),
     manifestFile: "/var/lib/yixianghui-knowledge/media-manifest.json",
     store: new QdrantStore({ url: process.env.QDRANT_URL, apiKey: process.env.QDRANT_API_KEY,
       collection: process.env.QDRANT_COLLECTION, dimensions: Number(process.env.EMBEDDING_DIMENSIONS) }),

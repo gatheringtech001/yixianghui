@@ -185,7 +185,7 @@ ${Object.hasOwn(snapshot, 'preserveFeishuVideoTokens') ? `node --input-type=modu
 import * as indexer from './media-sync.mjs';
 if (typeof indexer.planMediaRecords !== 'function') throw Error('Remote indexer lacks Feishu video preservation');
 CHECK_PRESERVATION
-` : ''}node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui-knowledge/media-snapshot.json --compact-receipt
+` : ''}node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui-knowledge/media-snapshot.json --compact-receipt --video-cache-on-build-disk
 `;
   const body = { location: "eastasia", properties: { source: { script },
     protectedParameters: parts.map((value, index) => ({ name: `MEDIA_PART_${index}`, value })),

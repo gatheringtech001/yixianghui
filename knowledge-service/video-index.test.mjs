@@ -5,7 +5,7 @@ import os from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { prepareVideoIndex, currentVideoIndex, videoFrameTimes, extractVideoFrames, observeVideoFrames } from './video-index.mjs';
+import { prepareVideoIndex, currentVideoIndex, videoFrameTimes, extractVideoFrames, observeVideoFrames, releaseVideoSource, videoSourceIdentity } from './video-index.mjs';
 import { applyMediaUsagePolicy } from './media-usage-policy.mjs';
 import { backfillVideos } from './backfill-video-index.mjs';
 import { syncMedia } from './media-sync.mjs';
@@ -122,6 +122,39 @@ test('real ffmpeg extraction verifies source bytes and uses private cached files
   assert.ok(extracted.frames.every(f => f.url.startsWith('data:image/jpeg;base64,')));
   p.media.sha256 = 'b'.repeat(64);
   await assert.rejects(extractVideoFrames(p, { directory: join(options.directory, 'sources'), open: async () => new Response(bytes) }), /checksum/);
+});
+
+test('a separate source cache holds the downloaded video, not the analysis checkpoint, and is used for release', async t => {
+  const { options } = await fixture(t);
+  const sourceCache = join(options.directory, 'other-disk');
+  await fs.mkdir(sourceCache);
+  const sample = join(options.directory, 'fixture.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:d=1', '-y', sample]);
+  const bytes = await fs.readFile(sample);
+  const video = point();
+  Object.assign(video.payload.media, { startSeconds: 0, endSeconds: 1, sha256: createHash('sha256').update(bytes).digest('hex') });
+  const { extract: unused, ...indexOptions } = options;
+  const result = await prepareVideoIndex(video, { ...indexOptions, sourceCache: async () => sourceCache, open: async () => new Response(bytes) });
+  assert.ok(currentVideoIndex(result.payload));
+  assert.ok((await fs.readdir(options.directory)).some(file => file.endsWith('.json')));
+  const cacheName = videoSourceIdentity(video.payload) + '.video';
+  assert.deepEqual(await fs.readFile(join(sourceCache, cacheName)), bytes);
+  await assert.rejects(fs.stat(join(options.directory, 'sources')), { code: 'ENOENT' });
+  assert.ok(await releaseVideoSource(video.payload, options.directory, async () => sourceCache) > 0);
+  assert.deepEqual(await fs.readdir(sourceCache), []);
+});
+
+test('an ordinary directory or symlink cannot stand in for a missing cache disk', async t => {
+  const { options } = await fixture(t);
+  const { buildVideoCacheDirectory } = await import('./video-index.mjs');
+  const directory = join(options.directory, 'build-mount');
+  const linked = join(options.directory, 'symlink');
+  await fs.mkdir(directory);
+  await fs.symlink(directory, linked);
+  for (const path of [directory, linked, join(directory, 'missing')]) {
+    await assert.rejects(Promise.resolve().then(() => buildVideoCacheDirectory(path)), /not a mounted cache disk/);
+  }
+  assert.deepEqual(await fs.readdir(directory), []);
 });
 
 test('audio extending past the last video frame does not request nonexistent frames', async t => {

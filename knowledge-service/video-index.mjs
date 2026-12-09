@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -10,6 +10,32 @@ import { mediaDescriptor, openFeishuMedia } from './preview.mjs';
 import { visualEvidence } from './visual-tags.mjs';
 
 const exec = promisify(execFile);
+const INDEX_DIRECTORY = '/var/lib/yixianghui-knowledge/video-index';
+
+// Only the re-downloadable source bytes live on the build disk. Validate the
+// mount before creating anything so an unmounted path cannot fill the OS disk.
+export async function buildVideoCacheDirectory(mount = '/mnt/gathering-build') {
+  const root = resolve(mount);
+  const badMount = () => new Error(`Video cache path is not a mounted cache disk: ${root}`);
+  const mounted = async () => {
+    try {
+      const [device, parent, real] = await Promise.all([fs.lstat(root), fs.stat(dirname(root)), fs.realpath(root)]);
+      if (!device.isDirectory() || device.dev === parent.dev || real !== root) throw badMount();
+      return device.dev;
+    } catch (error) {
+      if (error.code === 'ENOENT') throw badMount();
+      throw error;
+    }
+  };
+  const device = await mounted();
+  const cache = join(root, 'yixianghui-video-cache');
+  try { await fs.mkdir(cache, { mode: 0o700 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  const info = await fs.lstat(cache);
+  if (!info.isDirectory() || info.dev !== device || await mounted() !== device) throw badMount();
+  return cache;
+}
+
 const textKinds = ['clean', 'natural', 'edited', 'uncertain'];
 export const videoSourceIdentity = payload => contentHash(JSON.stringify([payload.media.fileToken, payload.media.sha256, payload.source_updated_at]));
 const baseContent = payload => payload.visual_tagging?.baseContent ?? payload.media?.videoIndex?.baseContent ?? payload.content;
@@ -46,11 +72,12 @@ export function currentVideoIndex(payload) {
     && textKinds.includes(row.text) && typeof row.face === 'boolean') ? index : null;
 }
 
-export async function videoSourceFile(payload, { source, directory, open = openFeishuMedia }) {
+export async function videoSourceFile(payload, { source, directory, sourceCache, open = openFeishuMedia }) {
   const descriptor = mediaDescriptor({ media: payload.media, sourceUrl: payload.source_url });
   if (!descriptor) throw new Error('Video source cannot be indexed');
   const identity = videoSourceIdentity(payload);
-  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  // A configured disk already created this directory on the mounted device.
+  if (!sourceCache) await fs.mkdir(directory, { recursive: true, mode: 0o700 });
   const file = join(directory, identity + '.video');
   const hashFile = async () => {
     const hash = createHash('sha256');
@@ -81,8 +108,9 @@ export async function videoSourceFile(payload, { source, directory, open = openF
   } finally { await fs.rm(temporary, { force: true }); }
 }
 
-export async function releaseVideoSource(payload, directory = '/var/lib/yixianghui-knowledge/video-index') {
-  const file = join(directory, 'sources', videoSourceIdentity(payload) + '.video');
+export async function releaseVideoSource(payload, directory = INDEX_DIRECTORY, sourceCache) {
+  const folder = sourceCache ? await sourceCache() : join(directory, 'sources');
+  const file = join(folder, videoSourceIdentity(payload) + '.video');
   try {
     const info = await fs.lstat(file);
     if (!info.isFile() || info.nlink !== 1) return null;
@@ -152,7 +180,7 @@ export async function observeVideoFrames(frames, labeler) {
 export async function prepareVideoIndex(point, options = {}) {
   let payload = point.payload;
   if (payload.media?.kind !== 'video') return point;
-  const directory = options.directory || '/var/lib/yixianghui-knowledge/video-index';
+  const directory = options.directory || INDEX_DIRECTORY;
   const revision = videoRevision(payload);
   const file = join(directory, revision + '.json');
   try { payload = { ...payload, media: { ...payload.media, videoIndex: JSON.parse(await fs.readFile(file, 'utf8')) } }; }
@@ -168,7 +196,8 @@ export async function prepareVideoIndex(point, options = {}) {
       fields = { description: evidence.join('；'), text: 'edited', face: false,
         evidenceSource: 'existing-edited-observations', frames: [], coverage: payload.media.sampling || 'existing observations' };
     } else {
-      const { hash, frames, sampleEndSeconds, videoDurationSeconds } = await (options.extract || extractVideoFrames)(payload, { ...options, directory: join(directory, 'sources') });
+      const folder = options.sourceCache ? await options.sourceCache() : join(directory, 'sources');
+      const { hash, frames, sampleEndSeconds, videoDurationSeconds } = await (options.extract || extractVideoFrames)(payload, { ...options, directory: folder });
       if (frames.length === 0) {
         fields = { contentHash: hash, frames: [], videoDurationSeconds, description: '片段位于视频流结束之后，无可用视频画面',
           text: 'uncertain', face: false, evidenceSource: 'video-stream-boundary', coverage: 'ffprobe video stream duration; no frames in segment' };
