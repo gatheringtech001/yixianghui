@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { assertMediaIngestionComplete, mediaPoints, releasePublishedVideoSources, syncMedia } from "./media-sync.mjs";
+import { createHash } from 'node:crypto';
+import { assertMediaIngestionComplete, formatMediaPublicationReceipt, mediaPoints, planMediaRecords, releasePublishedVideoSources, syncMedia } from "./media-sync.mjs";
+import { publicationResult } from './publish-media.mjs';
 import { contentHash } from './lib.mjs';
 import { visualEvidence } from './visual-tags.mjs';
 import { usageSourceHash } from './media-usage-policy.mjs';
@@ -216,8 +218,137 @@ test('replacement finalization checks all hashes and points before deleting only
   points.set(id, point);
   const result = await syncMedia({ ...options, snapshot: final });
   assert.equal(result.removedRecords, 1);
+  assert.equal(Object.keys(result).some(key => key.startsWith('preserved')), false);
   assert.ok(points.has('unrelated-product')); assert.ok(points.has(id)); assert.equal(points.size, 2);
   assert.equal((await syncMedia({ ...options, snapshot: final })).removedRecords, 0);
+});
+
+test('replacement preserves only canonical Feishu video segments with matching stored video points', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-preserve-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const token = 'bad_A-1';
+  const segment = seconds => `feishu:${token}:video:${seconds}`;
+  const keep = [segment(0), segment(30)];
+  const retired = segment(60);
+  const wrongKind = segment(90), wrongToken = segment(120), wrongStart = segment(150), wrongOwner = segment(240);
+  const missing = segment(180), partial = segment(210);
+  const prune = [retired, `feishu:${token}0:video:0`, `feishu:${token}:image:0`, `yuque:${token}:video:0`,
+    `feishu:${token}:video`, segment('030'), segment('-1'), segment('1.5'), segment('30:extra'), segment(''),
+    wrongKind, wrongToken, wrongStart, wrongOwner, missing, partial, 'old:image:hash'];
+  const submitted = `feishu:${token}0:video:30`;
+  const sourceHash = 'a'.repeat(64);
+  const all = [submitted, ...keep, ...prune];
+  const records = Object.fromEntries(all.map(id => [id, { sourceHash, pointIds: [id + ':point'] }]));
+  records[partial].pointIds.push(partial + ':point-2');
+  records[wrongOwner].pointIds = [submitted + ':point'];
+  const point = id => ({ id: id + ':point', payload: { source_type: 'yuque_media', source_id: `media:${id}`,
+    media: { kind: id === wrongKind ? 'image' : 'video', fileToken: id === wrongToken ? 'other-token' : id.split(':')[1],
+      startSeconds: id === wrongStart ? 90 : Number(id.split(':').at(-1)) } } });
+  const stored = all.filter(id => id !== missing && id !== wrongOwner);
+  const points = new Map(stored.map(id => [id + ':point', point(id)]));
+  const manifestFile = path.join(root, 'manifest.json');
+  const priorManifest = JSON.stringify({ version: 1, records });
+  await fs.writeFile(manifestFile, priorManifest);
+  const registry = path.join(root, 'retired.json');
+  await fs.writeFile(registry, JSON.stringify({ version: 1, sourceIds: ['media:' + retired] }));
+  const previous = process.env.KNOWLEDGE_RETIRED_SOURCES_FILE;
+  process.env.KNOWLEDGE_RETIRED_SOURCES_FILE = registry;
+  t.after(() => { if (previous === undefined) delete process.env.KNOWLEDGE_RETIRED_SOURCES_FILE; else process.env.KNOWLEDGE_RETIRED_SOURCES_FILE = previous; });
+  const preserveFeishuVideoTokens = [token];
+  const snapshot = { version: 1, createdAt: '2026-12-09T00:00:00Z', replacement: true, partial: false, records: [],
+    replacementRecords: [{ id: submitted, sourceHash }], preserveFeishuVideoTokens };
+  const options = { manifestFile, snapshot, models: {}, store: {
+    config: { collection: 'fixture' }, async ensureCollection() {},
+    async deleteIds(ids) { ids.forEach(id => points.delete(id)); },
+    async api(route, request) {
+      assert.equal(route, '/collections/fixture/points');
+      const { ids, with_payload, with_vector } = JSON.parse(request.body);
+      assert.equal(with_payload, true);
+      assert.equal(with_vector, false);
+      assert.ok(!ids.includes(retired + ':point'));
+      return { result: ids.map(id => points.get(id)).filter(Boolean) };
+    },
+  } };
+  points.delete(submitted + ':point');
+  await assert.rejects(syncMedia(options), /readback incomplete/);
+  assert.deepEqual([...points.keys()], stored.filter(id => id !== submitted).map(id => id + ':point'));
+  assert.equal(await fs.readFile(manifestFile, 'utf8'), priorManifest);
+  points.set(submitted + ':point', point(submitted));
+  const result = await syncMedia(options);
+  assert.equal(result.replacement, true);
+  assert.deepEqual(new Set(points.keys()), new Set([submitted, ...keep].map(id => id + ':point')));
+  assert.equal(result.preservedVideoRecords, 2);
+  assert.equal(result.removedRecords, prune.length);
+  const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
+  assert.deepEqual(manifest.records, Object.fromEntries([submitted, ...keep].map(id => [id, records[id]])));
+  const ordinary = { ...snapshot };
+  delete ordinary.preserveFeishuVideoTokens;
+  const cleared = await syncMedia({ ...options, snapshot: ordinary });
+  assert.equal(Object.hasOwn(cleared, 'preservedVideoRecords'), false);
+  assert.deepEqual([...points.keys()], [submitted + ':point']);
+});
+
+test('maximum preservation token list round-trips through the bounded compact stdout receipt', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-preserve-stdout-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const manifestFile = path.join(root, 'manifest.json');
+  const sourceHash = 'a'.repeat(64);
+  const id = 'current:image:0';
+  await fs.writeFile(manifestFile, JSON.stringify({ records: { [id]: { sourceHash, pointIds: ['current-point'] } } }));
+  const tokens = Array.from({ length: 256 }, (_, i) => createHash('sha512').update(`receipt-token-${i}`).digest('hex'));
+  const snapshot = { version: 1, createdAt: '2026-12-09T00:00:00Z', replacement: true, partial: false, records: [],
+    replacementRecords: [{ id, sourceHash }], preserveFeishuVideoTokens: tokens };
+  const result = await syncMedia({ manifestFile, snapshot, store: { config: { collection: 'fixture' },
+    async ensureCollection() {}, async api() { return { result: [{ id: 'current-point', payload: { source_type: 'yuque_media' } }] }; } } });
+  const publicationHash = contentHash(JSON.stringify(snapshot));
+  const receipt = formatMediaPublicationReceipt({ ...result, publicationHash }, true);
+  assert.ok(Buffer.byteLength(receipt + '\n') <= 4096);
+  const parsed = publicationResult({ output: receipt + '\n' }, publicationHash);
+  assert.ok(parsed);
+  assert.equal(parsed.mediaReceiptTooLarge, undefined);
+  assert.equal(parsed.preservedFeishuVideoTokenCount, 256);
+  assert.equal(parsed.preservedFeishuVideoTokensSha256,
+    createHash('sha256').update(JSON.stringify([...tokens].sort()), 'utf8').digest('hex'));
+  assert.equal(parsed.preservedVideoRecords, 0);
+  assert.equal(Object.hasOwn(parsed, 'preservedFeishuVideoTokens'), false);
+});
+
+test('Feishu video preservation rejects invalid tokens and contradictory submissions before store access', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-preserve-invalid-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const manifestFile = path.join(root, 'manifest.json');
+  const final = { version: 1, createdAt: '2026-12-09T00:00:00Z', records: [], replacement: true, partial: false,
+    replacementRecords: [{ id: 'other:image:0', sourceHash: 'a'.repeat(64) }] };
+  const sync = snapshot => syncMedia({ snapshot, manifestFile, store: { ensureCollection() { assert.fail('unexpected store access'); } } });
+  for (const invalid of [undefined, null, 'token', [], [''], [42], ['a', 'a'], ['a:video'], ['a\n'], ['a '], ['中文'],
+    ['a'.repeat(129)], Array.from({ length: 257 }, (_, i) => `token_${i}`), Array(1)]) {
+    await assert.rejects(sync({ ...final, preserveFeishuVideoTokens: invalid }), /preserveFeishuVideoTokens/);
+  }
+  for (const replacement of [false, undefined, 1]) {
+    await assert.rejects(sync({ ...final, replacement, preserveFeishuVideoTokens: ['token'] }), /replacement finalization/);
+  }
+  for (const partial of [true, undefined, null, 0]) {
+    await assert.rejects(sync({ ...final, partial, preserveFeishuVideoTokens: ['token'] }), /replacement finalization/);
+  }
+  await assert.rejects(sync({ ...final, preserveFeishuVideoTokens: ['token'],
+    replacementRecords: [{ ...final.replacementRecords[0], id: 'feishu:token:video:30' }] }), /conflicts/);
+  await assert.rejects(fs.access(manifestFile), { code: 'ENOENT' });
+});
+
+test('read-only plan advertises Feishu video preservation without changing warm-bit semantics', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-plan-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const manifestFile = path.join(root, 'manifest.json');
+  const sourceHash = 'a'.repeat(64);
+  const planRecords = ['warm', 'missing', 'blocked', 'failed'].map(id => ({ id, sourceHash, kind: 'video' }));
+  const plan = () => planMediaRecords({ planRecords, manifestFile });
+  assert.deepEqual(await plan(), { planned: true, warmBits: 'AA==', supportsFeishuVideoPreservation: true });
+  await assert.rejects(fs.access(manifestFile), { code: 'ENOENT' });
+  const original = JSON.stringify({ records: { warm: { sourceHash }, failed: { sourceHash } },
+    policyBlocked: { blocked: { sourceHash, reason: 'foundry_video_content_policy' } }, failures: { failed: {} } });
+  await fs.writeFile(manifestFile, original);
+  assert.deepEqual(await plan(), { planned: true, warmBits: 'BQ==', supportsFeishuVideoPreservation: true });
+  assert.equal(await fs.readFile(manifestFile, 'utf8'), original);
 });
 
 test('Foundry-blocked video segments do not suppress a sibling or hide retryable failures', async t => {

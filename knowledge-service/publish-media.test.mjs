@@ -298,3 +298,49 @@ test('final receipt binds policy exclusions to exact image or Feishu video ident
   await assert.rejects(publish('BA=='), /Ineligible media/);
   await assert.rejects(publish('EA=='), /Ineligible media/);
 });
+
+test('quarantined videos need an advertised capability and a matching replacement receipt', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-preserve-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'snapshot.json');
+  const snapshot = { version: 1, replacement: true, partial: false,
+    records: [{ id: 'feishu:healthy:video:0', media: { kind: 'video', startSeconds: 0, endSeconds: 1 } }],
+    preserveFeishuVideoTokens: ['bad'] };
+  await fs.writeFile(file, JSON.stringify(snapshot));
+  const seen = [];
+  const plan = { planned: true, warmBits: 'AA==', supportsFeishuVideoPreservation: true };
+  const receiptDigest = crypto.createHash('sha256').update(JSON.stringify(['bad'])).digest('hex');
+  const final = { replacement: true, failures: 0, preservedFeishuVideoTokensSha256: receiptDigest,
+    preservedFeishuVideoTokenCount: 1, preservedVideoRecords: 2 };
+  const execute = (planning = plan, receipt = final, failures = 0) => publishMedia(file, async payload => {
+    seen.push(payload);
+    return payload.planRecords ? planning : payload.replacement ? receipt : { failures };
+  });
+  await assert.rejects(publishMedia(file, () => assert.fail('ordinary CLI must not publish a preservation file'),
+    { requirePreservation: false }), /preservation-specific CLI/);
+  const result = await execute();
+  assert.equal(result.finalized, true);
+  assert.deepEqual(result.preservedFeishuVideoTokens, ['bad']);
+  assert.equal(result.preservedVideoRecords, 2);
+  assert.equal(seen.length, 3);
+  assert.ok(seen.slice(0, 2).every(call => !Object.hasOwn(call, 'preserveFeishuVideoTokens')));
+  assert.deepEqual(seen.at(-1).preserveFeishuVideoTokens, ['bad']);
+
+  seen.length = 0;
+  await assert.rejects(execute({ ...plan, supportsFeishuVideoPreservation: undefined }), /does not support/);
+  assert.equal(seen.length, 1, 'an older server must not see a replacement request');
+  seen.length = 0;
+  await assert.rejects(execute(plan, final, 1), /pending retry/);
+  assert.equal(seen.length, 2, 'a failed batch must block finalization');
+
+  for (const receipt of [{ replacement: true }, { ...final, preservedFeishuVideoTokensSha256: 'wrong' }, { ...final, preservedFeishuVideoTokenCount: 2 },
+    { ...final, failures: 1 }, { ...final, preservedVideoRecords: -1 }]) {
+    await assert.rejects(execute(plan, receipt), /preservation receipt/i);
+  }
+  for (const invalid of [{ partial: true }, { replacement: false }, { preserveFeishuVideoTokens: ['bad', 'bad'] },
+    { preserveFeishuVideoTokens: ['bad:'] }, { preserveFeishuVideoTokens: ['healthy'] }]) {
+    await fs.writeFile(file, JSON.stringify({ ...snapshot, ...invalid }));
+    await assert.rejects(publishMedia(file, () => assert.fail('invalid input must not reach the server')),
+      /incomplete|preservation/i);
+  }
+});

@@ -153,12 +153,19 @@ fi
 if ${snapshot.planRecords ? 'true' : 'false'}; then
 node --input-type=module <<'PLAN'
 import fs from 'node:fs';
-import { isMediaPolicyBlocked } from './media-sync.mjs';
+import * as indexer from './media-sync.mjs';
 const snapshot=JSON.parse(fs.readFileSync('/var/lib/yixianghui-knowledge/media-snapshot.json','utf8'));
-let manifest={records:{}};try{manifest=JSON.parse(fs.readFileSync('/var/lib/yixianghui-knowledge/media-manifest.json','utf8'))}catch(e){if(e.code!=='ENOENT')throw e}
-const bits=Buffer.alloc(Math.ceil(snapshot.planRecords.length/8));
-snapshot.planRecords.forEach((row,i)=>{if(!manifest.failures?.[row.id]&&(manifest.records[row.id]?.sourceHash===row.sourceHash||isMediaPolicyBlocked(manifest.policyBlocked?.[row.id],row.sourceHash,row.kind)))bits[i>>3]|=1<<(i%8)});
-console.log(JSON.stringify({planned:true,warmBits:bits.toString('base64'),publicationHash:'${hash}'}));
+const manifestFile='/var/lib/yixianghui-knowledge/media-manifest.json';
+let plan;
+if (typeof indexer.planMediaRecords === 'function') {
+  plan = await indexer.planMediaRecords({planRecords:snapshot.planRecords,manifestFile});
+} else {
+  let manifest={records:{}};try{manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'))}catch(e){if(e.code!=='ENOENT')throw e}
+  const bits=Buffer.alloc(Math.ceil(snapshot.planRecords.length/8));
+  snapshot.planRecords.forEach((row,i)=>{if(!manifest.failures?.[row.id]&&(manifest.records[row.id]?.sourceHash===row.sourceHash||indexer.isMediaPolicyBlocked(manifest.policyBlocked?.[row.id],row.sourceHash,row.kind)))bits[i>>3]|=1<<(i%8)});
+  plan={planned:true,warmBits:bits.toString('base64')};
+}
+console.log(JSON.stringify({...plan,publicationHash:'${hash}'}));
 PLAN
 exit 0
 fi
@@ -174,7 +181,11 @@ console.log(JSON.stringify({textReconciliationComplete:true,publicationHash:'${h
 TEXT_RECEIPT
 exit 0
 fi
-node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui-knowledge/media-snapshot.json --compact-receipt
+${Object.hasOwn(snapshot, 'preserveFeishuVideoTokens') ? `node --input-type=module <<'CHECK_PRESERVATION'
+import * as indexer from './media-sync.mjs';
+if (typeof indexer.planMediaRecords !== 'function') throw Error('Remote indexer lacks Feishu video preservation');
+CHECK_PRESERVATION
+` : ''}node --env-file=/etc/yixianghui-knowledge.env media-sync.mjs /var/lib/yixianghui-knowledge/media-snapshot.json --compact-receipt
 `;
   const body = { location: "eastasia", properties: { source: { script },
     protectedParameters: parts.map((value, index) => ({ name: `MEDIA_PART_${index}`, value })),
@@ -259,20 +270,37 @@ function receiptPolicyExclusions(receipt, records, retiredSourceIds) {
   return excluded;
 }
 
-export async function publishMedia(file, publish = publishSnapshot) {
+export async function publishMedia(file, publish = publishSnapshot, { requirePreservation } = {}) {
   const bytes = fs.readFileSync(file);
-  const snapshot = JSON.parse(bytes);
+  const { preserveFeishuVideoTokens: preserve, ...snapshot } = JSON.parse(bytes);
+  if (requirePreservation !== undefined && requirePreservation !== (preserve !== undefined)) {
+    throw new Error('Feishu video preservation requires the preservation-specific CLI mode and a matching snapshot');
+  }
   if (!Array.isArray(snapshot.records) || new Set(snapshot.records.map((record) => record.id)).size !== snapshot.records.length) {
     throw new Error("Invalid or duplicate media records");
   }
   if (snapshot.replacement && (snapshot.partial || snapshot.failures?.length || !snapshot.records.length)) {
     throw new Error("Refuse replacement from an incomplete or empty media snapshot");
   }
+  if (preserve !== undefined) {
+    if (snapshot.replacement !== true || snapshot.partial !== false || !Array.isArray(preserve)
+        || !preserve.length || preserve.length > 256 || new Set(preserve).size !== preserve.length
+        || preserve.some(token => typeof token !== 'string' || !token.length || token.length > 128 || /[^A-Za-z0-9_-]/.test(token))) {
+      throw new Error('Invalid Feishu video preservation request');
+    }
+    const tokens = new Set(preserve);
+    if (snapshot.records.some(({ id }) => tokens.has(/^feishu:([A-Za-z0-9_-]{1,128}):video:(?:0|[1-9][0-9]*)$/.exec(id)?.[1]))) {
+      throw new Error('Feishu video preservation overlaps submitted records');
+    }
+  }
   const warmIds = new Set();
-  if (publish === publishSnapshot) {
+  if (publish === publishSnapshot || preserve) {
     // This is a workload estimate only: warm records are STILL ingested and the final
     // replacement rechecks every source hash and vector. No authority/cache shortcut.
     const plan = await publish({ version: 1, records: [], planRecords: snapshot.records.map(recordIdentity) });
+    if (preserve && plan?.supportsFeishuVideoPreservation !== true) {
+      throw new Error('Remote indexer does not support Feishu video preservation; replacement withheld');
+    }
     const bits = Buffer.from(plan.warmBits, 'base64');
     if (!plan.planned || bits.length !== Math.ceil(snapshot.records.length / 8)) throw new Error('Invalid media workload plan');
     snapshot.records.forEach((record, i) => { if (bits[i >> 3] & (1 << (i % 8))) warmIds.add(record.id); });
@@ -306,14 +334,25 @@ export async function publishMedia(file, publish = publishSnapshot) {
   // batches. Never infer full coverage from the last partial batch.
   let final;
   if (snapshot.replacement) final = await publish({ ...snapshot, records: [], partial: false, refreshText: false,
-    replacementRecords: snapshot.records.map(recordIdentity) });
+    replacementRecords: snapshot.records.map(recordIdentity),
+    ...(preserve ? { preserveFeishuVideoTokens: preserve } : {}) });
+  if (preserve) {
+    // Bind this precise set without returning all tokens through ARM's 4 KiB stdout.
+    const tokenDigest = crypto.createHash('sha256').update(JSON.stringify([...preserve].sort())).digest('hex');
+    if (final?.replacement !== true || final.failures !== 0
+        || final.preservedFeishuVideoTokensSha256 !== tokenDigest || final.preservedFeishuVideoTokenCount !== preserve.length
+        || !Number.isSafeInteger(final.preservedVideoRecords) || final.preservedVideoRecords < 0) {
+      throw new Error('Missing or invalid Feishu video preservation receipt');
+    }
+  }
   if (publish === publishSnapshot && snapshot.replacement && final?.replacement !== true) throw new Error('Missing media replacement finalization receipt');
   const retired = snapshot.replacement ? final?.retiredSourceIds ?? [] : batchRetiredSourceIds;
   const policyBlockedSourceIds = snapshot.replacement
     ? receiptPolicyExclusions(final, snapshot.records, retired) : batchPolicyBlockedSourceIds;
   const result = { mediaPublicationComplete: true, snapshotSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
     finalized: snapshot.replacement === true && final?.replacement === true,
-    retiredSourceIds: [...retired, ...policyBlockedSourceIds], policyBlockedSourceIds };
+    retiredSourceIds: [...retired, ...policyBlockedSourceIds], policyBlockedSourceIds,
+    ...(preserve ? { preservedFeishuVideoTokens: preserve, preservedVideoRecords: final.preservedVideoRecords } : {}) };
   return result;
 }
 
@@ -351,5 +390,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     ? await refreshDocuments(JSON.parse(fs.readFileSync(0, 'utf8')))
     : process.argv[2] === '--retire-document-media'
       ? await retireDocumentMedia(JSON.parse(fs.readFileSync(0, 'utf8')))
-      : await publishMedia(process.argv[2])));
+      : process.argv[2] === '--preserve-feishu-videos'
+        ? await publishMedia(process.argv[3], undefined, { requirePreservation: true })
+        : await publishMedia(process.argv[2], undefined, { requirePreservation: false })));
 }
