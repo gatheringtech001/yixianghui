@@ -60,6 +60,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
     public AppGoods selectAppGoodsByGoodsId(Long goodsId)
     {
         AppGoods retgoods = appGoodsMapper.selectAppGoodsByGoodsId(goodsId);
+        if (retgoods == null) return null;
         AppGoodsRelated querelated = new AppGoodsRelated();
         querelated.setGoodsId(goodsId);
         List<AppGoodsRelated> relatedList = appGoodsRelatedMapper.selectAppGoodsRelatedList(querelated);
@@ -78,7 +79,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
             }
             retgoods.setOptionList(skuList);
         }
-        if (retgoods != null && "education".equals(retgoods.getGoodsType())) {
+        if ("education".equals(retgoods.getGoodsType())) {
             retgoods.setEducationExt(appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsId(goodsId));
         }
         return retgoods;
@@ -114,13 +115,17 @@ public class AppGoodsServiceImpl implements IAppGoodsService
     @Transactional
     public int insertAppGoods(AppGoods appGoods)
     {
+        validateNewSkuLinks(appGoods.getOptionList());
+        appGoods.setGoodsId(null);
         appGoods.setCreateTime(DateUtils.getNowDate());
-        appGoodsMapper.insertAppGoods(appGoods);
+        int inserted = appGoodsMapper.insertAppGoods(appGoods);
+        if (inserted == 0) return 0;
         saveSkus(appGoods, true);
         List<AppGoodsRelated> features = appGoods.getFeatures();
         if(null!=features){
             for(int i = 0; i < features.size(); i++){
                 AppGoodsRelated feature = features.get(i);
+                feature.setId(null);
                 feature.setGoodsId(appGoods.getGoodsId());
                 feature.setSortOrder(i+1);
                 feature.setCreateTime(DateUtils.getNowDate());
@@ -128,7 +133,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
             }
         }
         saveEducationExt(appGoods);
-        return 1;
+        return inserted;
     }
 
     /**
@@ -159,6 +164,29 @@ public class AppGoodsServiceImpl implements IAppGoodsService
         return retint;
     }
 
+    // A POST can only link a child to a new parent in the same request, never to a
+    // persisted ID from the original listing. Validate before inserting the parent goods row.
+    private static void validateNewSkuLinks(List<AppGoodsSku> skus) {
+        if (skus == null) return;
+        Map<String, AppGoodsSku> draftParents = new HashMap<>();
+        for (AppGoodsSku sku : skus) {
+            if (isTemporarySkuId(sku.getTmpSkuId()) && draftParents.put(sku.getTmpSkuId(), sku) != null) {
+                throw new ServiceException("规格临时标识重复，请重新打开商品编辑");
+            }
+            String parentId = sku.getParSkuId();
+            if (StringUtils.isNotEmpty(parentId) && !"0".equals(parentId)) {
+                throw new ServiceException("新增商品的规格不能引用已有商品的规格");
+            }
+        }
+        for (AppGoodsSku sku : skus) {
+            if (!isTemporarySkuId(sku.getTmpParSkuId())) continue;
+            AppGoodsSku parent = draftParents.get(sku.getTmpParSkuId());
+            if (parent == null || isTemporarySkuId(parent.getTmpParSkuId())) {
+                throw new ServiceException("未找到有效的规格父级，请重新选择");
+            }
+        }
+    }
+
     private void saveSkus(AppGoods goods, boolean insertingGoods) {
         List<AppGoodsSku> submitted = goods.getOptionList();
         if (submitted == null || submitted.isEmpty()) return;
@@ -169,10 +197,12 @@ public class AppGoodsServiceImpl implements IAppGoodsService
             for (int i = 0; i < skus.size(); i++) {
                 if (skus.get(i).getSortOrder() == null) skus.get(i).setSortOrder(i + 1);
             }
-            // Resolve generated parent IDs first without changing the rank used on readback.
-            skus.sort(Comparator.comparing(sku -> isTemporarySkuId(sku.getTmpParSkuId())));
         } else {
             skus.sort(Comparator.comparing(AppGoodsSku::getSkuType, Comparator.nullsFirst(Comparator.naturalOrder())));
+        }
+        if (travel || insertingGoods) {
+            // Resolve generated parent IDs first without changing the travel rank used on readback.
+            skus.sort(Comparator.comparing(sku -> isTemporarySkuId(sku.getTmpParSkuId())));
         }
         Map<String, Long> newSkuIds = new HashMap<>();
         for (int i = 0; i < skus.size(); i++) {
@@ -182,11 +212,12 @@ public class AppGoodsServiceImpl implements IAppGoodsService
                 Long parentId = newSkuIds.get(sku.getTmpParSkuId());
                 if (parentId != null) {
                     sku.setParSkuId(parentId.toString());
-                } else if (travel) {
+                } else if (travel || insertingGoods) {
                     throw new ServiceException("未找到规格的父级，请重新选择");
                 }
             }
             if (newSku) {
+                sku.setSkuId(null);
                 sku.setGoodsId(goodsId);
                 if (!travel) sku.setSortOrder(i + 1);
                 sku.setCreateTime(DateUtils.getNowDate());
@@ -214,6 +245,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
             if (!newSku && option.getOptionId() != null && option.getOptionId() > 0) {
                 appGoodsSkuOptionMapper.updateAppGoodsSkuOption(option);
             } else {
+                option.setOptionId(null);
                 option.setGoodsId(goodsId);
                 option.setSkuId(sku.getSkuId());
                 option.setOptionSort(i + 1);
@@ -318,6 +350,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
         if (existing != null) {
             appGoodsEducationExtMapper.updateAppGoodsEducationExt(ext);
         } else {
+            ext.setExtId(null);
             appGoodsEducationExtMapper.insertAppGoodsEducationExt(ext);
         }
     }

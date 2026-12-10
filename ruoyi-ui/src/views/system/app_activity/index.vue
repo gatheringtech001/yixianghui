@@ -131,9 +131,17 @@
       <el-table-column label="报名人数" width="110"><template slot-scope="{row}">{{ row.signCount || 0 }} / {{ Number(row.maxCount) > 0 ? row.maxCount : '不限' }}</template></el-table-column>
       <el-table-column label="时间" min-width="150"><template slot-scope="{row}">{{ row.activityTime || '未填写' }}<small class="listing-secondary">截止 {{ row.signEndTime || '未设置' }}</small></template></el-table-column>
       <el-table-column label="状态" width="100"><template slot-scope="{row}"><el-tag size="small" :type="String(row.status) === '1' ? 'success' : 'info'">{{ publicationLabel(row.status) }}</el-tag><small v-if="isEnded(row)" class="listing-secondary">已结束</small></template></el-table-column>
-      <el-table-column label="操作" width="245" align="right"><template slot-scope="{row}"><el-button type="text" size="mini" @click="handlePreview(row)">预览</el-button><el-button type="text" size="mini" @click="openAI(row)" v-hasPermi="['system:app_activity:edit']">AI</el-button><el-button type="text" size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_activity:edit']">编辑</el-button><el-button size="mini" :type="String(row.status) === '1' ? 'default' : 'primary'" :loading="publicationBusy === row.activityId" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_activity:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button></template></el-table-column>
+      <el-table-column label="操作" width="280" align="center" class-name="listing-row-actions">
+        <template slot-scope="{row}">
+          <el-button type="text" size="mini" @click="handlePreview(row)">预览</el-button>
+          <el-button type="text" size="mini" @click="openAI(row)" v-hasPermi="['system:app_activity:edit']">AI</el-button>
+          <el-button type="text" size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_activity:edit']">编辑</el-button>
+          <el-button v-if="canCopy" type="text" size="mini" :disabled="editorLoading" @click="handleCopy(row)">复制</el-button>
+          <el-button size="mini" :type="String(row.status) === '1' ? 'default' : 'primary'" :loading="publicationBusy === row.activityId" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_activity:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button>
+        </template>
+      </el-table-column>
     </el-table>
-    <div v-loading="loading" class="listing-mobile"><article v-for="row in app_activityList" :key="row.activityId" class="listing-mobile-card"><div class="listing-mobile-heading"><strong>{{ row.activityName }}</strong><el-tag size="mini" :type="String(row.status) === '1' ? 'success' : 'info'">{{ publicationLabel(row.status) }}</el-tag></div><p>{{ row.activityTime || '时间未填写' }}{{ isEnded(row) ? ' · 已结束' : '' }}</p><p>{{ row.isFree === 0 ? '¥' + row.vipPrice : '免费' }} · 报名 {{ row.signCount || 0 }} / {{ Number(row.maxCount) > 0 ? row.maxCount : '不限' }}</p><div class="listing-mobile-actions"><el-button size="mini" @click="handlePreview(row)">预览</el-button><el-button size="mini" @click="openAI(row)" v-hasPermi="['system:app_activity:edit']">AI</el-button><el-button size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_activity:edit']">编辑</el-button><el-button size="mini" type="primary" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_activity:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button></div></article><el-empty v-if="!loading && !app_activityList.length" description="没有符合条件的活动" /></div>
+    <div v-loading="loading" class="listing-mobile"><article v-for="row in app_activityList" :key="row.activityId" class="listing-mobile-card"><div class="listing-mobile-heading"><strong>{{ row.activityName }}</strong><el-tag size="mini" :type="String(row.status) === '1' ? 'success' : 'info'">{{ publicationLabel(row.status) }}</el-tag></div><p>{{ row.activityTime || '时间未填写' }}{{ isEnded(row) ? ' · 已结束' : '' }}</p><p>{{ row.isFree === 0 ? '¥' + row.vipPrice : '免费' }} · 报名 {{ row.signCount || 0 }} / {{ Number(row.maxCount) > 0 ? row.maxCount : '不限' }}</p><div class="listing-mobile-actions"><el-button size="mini" @click="handlePreview(row)">预览</el-button><el-button size="mini" @click="openAI(row)" v-hasPermi="['system:app_activity:edit']">AI</el-button><el-button size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_activity:edit']">编辑</el-button><el-button v-if="canCopy" size="mini" :disabled="editorLoading" @click="handleCopy(row)">复制</el-button><el-button size="mini" type="primary" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_activity:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button></div></article><el-empty v-if="!loading && !app_activityList.length" description="没有符合条件的活动" /></div>
 
     <pagination
       v-show="total>0"
@@ -145,7 +153,7 @@
 
     <listing-preview :visible.sync="previewVisible" :confirmable="previewConfirmable" :busy="saving" :name="form.activityName" :cover="form.activityCover" :status="form.status" :rows="previewRows" :sections="[{ label: '活动内容', content: form.content }]" @confirm="commitForm" />
     <!-- 添加或修改活动对话框 -->
-    <el-dialog :title="title" :visible.sync="open" width="900px" custom-class="listing-editor" append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
+    <el-dialog :title="title" :visible.sync="open" width="900px" custom-class="listing-editor" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <el-form ref="form" :model="form" :rules="rules" label-width="100px"><el-tabs v-model="editSection"><el-tab-pane label="基本信息" name="basic">
         <el-form-item label="归属站点" prop="deptId">
           <treeselect v-model="form.deptId" :options="deptOptions" :normalizer="normalizerDept" placeholder="选择归属站点（城市）" />
@@ -250,6 +258,7 @@
 <script>
 import { exportQuery } from '@/utils/guanjia.mjs'
 import { listApp_activity, getApp_activity, delApp_activity, addApp_activity, updateApp_activity, changeActivityPublication } from "@/api/system/app_activity";
+import { createListingCopy, submitListingCopy } from '@/utils/listing-copy.mjs'
 import ListingPreview from '@/components/ListingPreview'
 import { publicationIssues, publicationLabel, treeLabel, isNewPublication } from '@/utils/listing-operations.mjs'
 import '@/assets/styles/listing-operations.css'
@@ -267,6 +276,7 @@ export default {
   data() {
     return {
       initialPublicationStatus: '0', editSection: 'basic', previewVisible: false, previewConfirmable: false, saving: false, publicationBusy: null,
+      editorLoading: false, copyMode: false,
       // 遮罩层
       loading: true,
       // 选中数组
@@ -326,6 +336,7 @@ export default {
     this.getList();
   },
   computed: {
+    canCopy() { return this.$auth.hasPermiAnd(['system:app_activity:query', 'system:app_activity:add']) },
     previewRows() {
       return [
         { label: '站点', value: treeLabel(this.deptOptions, this.form.deptId) },
@@ -344,11 +355,18 @@ export default {
     publicationLabel,
     isEnded(row) { return row.activityEndTime && new Date(String(row.activityEndTime).replace(/-/g, '/')).getTime() <= Date.now() },
     async handlePreview(row) {
-      const response = await getApp_activity(row.activityId)
-      this.form = response.data
-      this.getDeptTreeselect(); this.getTreeselect()
-      this.previewConfirmable = false
-      this.previewVisible = true
+      if (this.open || this.previewVisible || this.editorLoading) return
+      this.editorLoading = true
+      try {
+        const response = await getApp_activity(row.activityId)
+        if (!response.data || this._isDestroyed) return
+        this.form = response.data
+        this.getDeptTreeselect(); this.getTreeselect()
+        this.previewConfirmable = false
+        this.previewVisible = true
+      } finally {
+        this.editorLoading = false
+      }
     },
     preparePreview() {
       this.$refs.form.validate((valid, fields) => {
@@ -433,6 +451,7 @@ export default {
     },
     // 表单重置
     reset() {
+      this.copyMode = false;
       this.initialPublicationStatus = '0';
       this.form = {
         activityId: null,
@@ -484,6 +503,7 @@ export default {
     },
     /** 新增按钮操作 */
     handleAdd() {
+      if (this.open || this.previewVisible || this.editorLoading) return
       this.editSection = 'basic';
       this.reset();
       this.getDeptTreeselect();
@@ -491,29 +511,40 @@ export default {
       this.open = true;
       this.title = "添加活动";
     },
-    /** 修改按钮操作 */
     handleUpdate(row) {
-      this.editSection = 'basic';
-      this.getDeptTreeselect();
-      this.getTreeselect();
-      const activityId = row.activityId || this.ids
-      getApp_activity(activityId).then(response => {
-        this.form = response.data;
-        this.initialPublicationStatus = String(response.data.status);
-        this.open = true;
-        this.title = "修改活动";
-        this.$nextTick(() => {
-          if (this.$refs.form) {
-            this.$refs.form.clearValidate();
-          }
-        });
-      });
+      return this.loadListingEditor(row.activityId || this.ids[0], false)
+    },
+    handleCopy(row) {
+      if (this.canCopy) return this.loadListingEditor(row.activityId, true)
+    },
+    async loadListingEditor(activityId, copy) {
+      if (!activityId || this.open || this.previewVisible || this.editorLoading) return
+      this.editorLoading = true
+      try {
+        const { data } = await getApp_activity(activityId)
+        if (this._isDestroyed) return
+        if (!data) {
+          this.$modal.msgError('活动不存在或已删除')
+          return
+        }
+        this.reset()
+        this.copyMode = copy
+        this.form = copy ? createListingCopy('activity', data) : data
+        this.initialPublicationStatus = String(this.form.status)
+        this.editSection = 'basic'
+        this.getDeptTreeselect()
+        this.getTreeselect()
+        this.title = copy ? '复制活动' : '修改活动'
+        this.open = true
+      } finally {
+        this.editorLoading = false
+      }
     },
     /** 提交按钮 */
     commitForm() {
       if (this.saving) return;
       this.$refs["form"].validate(valid => {
-        if (valid) {
+        if (valid && !this.saving) {
           if (this.form.isFree === 0) {
             const payPrice = Number(this.form.vipPrice || 0)
             if (!payPrice || payPrice <= 0) {
@@ -524,22 +555,16 @@ export default {
             this.form.price = 0
             this.form.vipPrice = 0
           }
-          this.saving = true;
-          if (this.form.activityId != null) {
-            updateApp_activity(this.form).then(response => {
-              this.$modal.msgSuccess("修改成功");
-              this.previewVisible = false;
-              this.open = false;
-              this.getList();
-            }).finally(() => { this.saving = false });
-          } else {
-            addApp_activity(this.form).then(response => {
-              this.$modal.msgSuccess("新增成功");
-              this.previewVisible = false;
-              this.open = false;
-              this.getList();
-            }).finally(() => { this.saving = false });
-          }
+          const updating = !this.copyMode && this.form.activityId != null
+          this.saving = true
+          const request = this.copyMode ? submitListingCopy('activity', this.form, addApp_activity)
+            : updating ? updateApp_activity(this.form) : addApp_activity(this.form)
+          request.then(() => {
+            this.$modal.msgSuccess(updating ? '修改成功' : '新增成功')
+            this.previewVisible = false
+            this.open = false
+            this.getList()
+          }).finally(() => { this.saving = false })
         }
       });
     },

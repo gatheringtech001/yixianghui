@@ -97,7 +97,7 @@
           <dict-tag :options="dict.type.enable_status" :value="scope.row.status"/>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width">
+      <el-table-column label="操作" width="200" align="center" class-name="listing-row-actions">
         <template slot-scope="scope">
           <el-button
             size="mini"
@@ -106,6 +106,7 @@
             @click="handleUpdate(scope.row)"
             v-hasPermi="['system:app_card:edit']"
           >修改</el-button>
+          <el-button v-if="canCopy" size="mini" type="text" :disabled="editorLoading" @click="handleCopy(scope.row)">复制</el-button>
           <el-button
             size="mini"
             type="text"
@@ -126,13 +127,13 @@
     />
 
     <!-- 添加或修改会员卡对话框 -->
-    <el-dialog :title="title" :visible.sync="open" width="500px" append-to-body>
+    <el-dialog :title="title" :visible.sync="open" width="min(500px, calc(100vw - 24px))" append-to-body destroy-on-close :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving">
       <el-form ref="form" :model="form" :rules="rules" label-width="80px">
         <el-form-item label="卡名称" prop="cardName">
           <el-input v-model="form.cardName" placeholder="请输入卡名称" />
         </el-form-item>
         <el-form-item label="卡片标识" prop="cardKey">
-          <el-input v-model="form.cardKey" placeholder="请输入卡片标识" />
+          <el-input v-model="form.cardKey" :placeholder="copyMode ? '请输入新的卡片标识' : '请输入卡片标识'" maxlength="100" />
         </el-form-item>
         <el-form-item label="卡片图片" prop="cardImage">
           <image-upload v-model="form.cardImage"/>
@@ -160,8 +161,8 @@
         </el-form-item>
       </el-form>
       <div slot="footer" class="dialog-footer">
-        <el-button type="primary" @click="submitForm">确 定</el-button>
-        <el-button @click="cancel">取 消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitForm">确 定</el-button>
+        <el-button :disabled="saving" @click="cancel">取 消</el-button>
       </div>
     </el-dialog>
   </div>
@@ -170,11 +171,15 @@
 <script>
 import { listApp_card, getApp_card, delApp_card, addApp_card, updateApp_card } from "@/api/system/app_card";
 
+import { createListingCopy, submitListingCopy } from '@/utils/listing-copy.mjs'
+import '@/assets/styles/listing-operations.css'
+
 export default {
   name: "App_card",
   dicts: ['enable_status'],
   data() {
     return {
+      editorLoading: false, copyMode: false, saving: false,
       // 遮罩层
       loading: true,
       // 选中数组
@@ -224,6 +229,9 @@ export default {
   created() {
     this.getList();
   },
+  computed: {
+    canCopy() { return this.$auth.hasPermiAnd(['system:app_card:query', 'system:app_card:add']) },
+  },
   methods: {
     /** 查询会员卡列表 */
     getList() {
@@ -241,6 +249,7 @@ export default {
     },
     // 表单重置
     reset() {
+      this.copyMode = false;
       this.form = {
         cardId: null,
         cardName: null,
@@ -273,39 +282,55 @@ export default {
     },
     /** 新增按钮操作 */
     handleAdd() {
+      if (this.open || this.editorLoading) return
       this.reset();
       this.open = true;
       this.title = "添加会员卡";
     },
-    /** 修改按钮操作 */
     handleUpdate(row) {
-      this.reset();
-      const cardId = row.cardId || this.ids
-      getApp_card(cardId).then(response => {
-        this.form = response.data;
-        this.open = true;
-        this.title = "修改会员卡";
-      });
+      return this.loadListingEditor(row.cardId || this.ids[0], false)
+    },
+    handleCopy(row) {
+      if (this.canCopy) return this.loadListingEditor(row.cardId, true)
+    },
+    async loadListingEditor(cardId, copy) {
+      if (!cardId || this.open || this.editorLoading) return
+      this.editorLoading = true
+      try {
+        const { data } = await getApp_card(cardId)
+        if (this._isDestroyed) return
+        if (!data) {
+          this.$modal.msgError('会员卡不存在或已删除')
+          return
+        }
+        this.reset()
+        this.copyMode = copy
+        this.form = copy ? createListingCopy('card', data) : data
+        this.title = copy ? '复制会员卡' : '修改会员卡'
+        this.open = true
+      } finally {
+        this.editorLoading = false
+      }
     },
     /** 提交按钮 */
     submitForm() {
-      this.$refs["form"].validate(valid => {
-        if (valid) {
-          if (this.form.cardId != null) {
-            updateApp_card(this.form).then(response => {
-              this.$modal.msgSuccess("修改成功");
-              this.open = false;
-              this.getList();
-            });
-          } else {
-            addApp_card(this.form).then(response => {
-              this.$modal.msgSuccess("新增成功");
-              this.open = false;
-              this.getList();
-            });
-          }
+      if (this.saving) return
+      this.$refs.form.validate(valid => {
+        if (!valid || this.saving) return
+        if (this.copyMode && !(this.form.cardKey || '').trim()) {
+          this.$modal.msgError('请输入新的卡片标识')
+          return
         }
-      });
+        const updating = !this.copyMode && this.form.cardId != null
+        this.saving = true
+        const request = this.copyMode ? submitListingCopy('card', this.form, addApp_card)
+          : updating ? updateApp_card(this.form) : addApp_card(this.form)
+        request.then(() => {
+          this.$modal.msgSuccess(updating ? '修改成功' : '新增成功')
+          this.open = false
+          this.getList()
+        }).finally(() => { this.saving = false })
+      })
     },
     /** 删除按钮操作 */
     handleDelete(row) {

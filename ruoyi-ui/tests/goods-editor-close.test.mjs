@@ -4,17 +4,29 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
+import { createListingCopy, submitListingCopy } from '../src/utils/listing-copy.mjs'
+import { travelSkuRows, travelSkuValidation } from '../src/views/system/app_goods/travel-sku.mjs'
 import { isNewPublication, publicationIssues } from '../src/utils/listing-operations.mjs'
 
 const source = readFileSync(new URL('../src/views/system/app_goods/index.vue', import.meta.url), 'utf8')
 const { template, script } = compiler.parseComponent(source)
 const writes = []
 const context = {
-  publicationIssues,
+  publicationIssues, createListingCopy, submitListingCopy, travelSkuRows, travelSkuValidation,
   addApp_goods: async payload => { writes.push(['add', payload]) },
   updateApp_goods: async payload => { writes.push(['edit', payload]) },
   Treeselect: {}, ListingPreview: {}, EducationSignupStatus: {}, TravelSkuTable: {}, publicationLabel: () => '',
-  getApp_goods: async () => ({ data: {
+  getApp_goods: async id => ({ data: id === 8 ? {
+    goodsId: 8, goodsName: '旅居基地', goodsType: 'hotel', status: '1', isSku: 1,
+    deptId: 5, categoryId: 6, goodsCover: '/cover.jpg', goodsImages: '/cover.jpg,/scenery.jpg',
+    features: [{ id: 20, sectionId: 'catalog_base', sectionName: '基地概况', content: '<img src="/scenery.jpg">', minContentLength: 73 }],
+    optionList: [
+      { skuId: 10, goodsId: 8, skuName: '房型', skuType: '200', status: '1', price: 200, stock: 0 },
+      { skuId: 11, goodsId: 8, parSkuId: '10', skuName: '套餐', skuType: '202', status: '1', options: [
+        { optionId: 12, goodsId: 8, skuId: 11, optionType: '302', optionValue: '500' }
+      ] }
+    ]
+  } : {
     goodsId: 7, goodsName: '原商品', goodsType: 'education', status: '0',
     features: [{ sectionId: 'course_content', sectionName: '课程内容', content: '<p>原内容</p>' }],
     educationExt: { lessonCount: 6 }, optionList: []
@@ -72,8 +84,7 @@ test('new product: clean closes immediately, dirty stays open until explicitly d
 
 test('editing compares initialized values, not the current tab; nested edits are protected', async () => {
   const page = editor()
-  page.handleUpdate({ goodsId: 7 })
-  await Promise.resolve()
+  await page.handleUpdate({ goodsId: 7 })
   await page.$nextTick()
   page.editSection = 'content'
   page.activeFeatureTab = 'course_content'
@@ -81,8 +92,7 @@ test('editing compares initialized values, not the current tab; nested edits are
   assert.equal(page.open, false)
   assert.equal(page.closePromptVisible, false)
 
-  page.handleUpdate({ goodsId: 7 })
-  await Promise.resolve()
+  await page.handleUpdate({ goodsId: 7 })
   await page.$nextTick()
   page.form.educationExt.lessonCount = 8
   page.requestEditorClose()
@@ -161,5 +171,73 @@ test('repeated course copy goes through preview and reaches both save paths unch
     await new Promise(resolve => setImmediate(resolve))
   }
   assert.deepEqual(warnings, [])
+  page.$destroy()
+})
+
+test('education copy uses detail, opens clean, discards without saving, then publishes via add only', async () => {
+  const page = editor()
+  page.$auth = { hasPermiAnd: keys => keys.every(key => ['system:app_goods:add', 'system:app_goods:query'].includes(key)) }
+  page.$modal = { msgSuccess() {}, msgError(message) { assert.fail(message) } }
+  const before = writes.length
+  await page.handleCopy({ goodsId: 7 })
+  await page.$nextTick()
+  assert.equal(page.title, '复制商品')
+  assert.equal(page.form.goodsName, '原商品 - 副本')
+  assert.equal(page.form.educationExt.lessonCount, 6)
+  assert.equal(page.form.features.course_content, '<p>原内容</p>')
+  page.requestEditorClose()
+  assert.equal(page.open, false)
+  await page.handleCopy({ goodsId: 7 })
+  await page.$nextTick()
+  page.form.educationExt.lessonCount = 9
+  page.requestEditorClose()
+  assert.equal(page.closePromptVisible, true)
+  page.discardEditorChanges()
+  assert.equal(writes.length, before)
+
+  await page.handleCopy({ goodsId: 7 })
+  await page.$nextTick()
+  page.$refs.form = { validate: callback => callback(true) }
+  Object.assign(page.form, { goodsId: 7, status: '1' })
+  page.commitForm()
+  const [action, payload] = writes.at(-1)
+  assert.equal(action, 'add')
+  assert.ok(!('goodsId' in payload))
+  assert.equal(payload.status, '1')
+  assert.equal(payload.educationExt.lessonCount, 6)
+  await new Promise(resolve => setImmediate(resolve))
+  page.$destroy()
+})
+
+test('hotel copy reuses the travel table and feature editors, then saves the rekeyed graph', async () => {
+  const page = editor()
+  page.$auth = { hasPermiAnd: () => true }
+  page.$modal = { msgSuccess() {}, msgError(message) { assert.fail(message) } }
+  page.$message = { warning(message) { assert.fail(message) } }
+  page.$refs.form = { validate: callback => callback(true) }
+  assert.equal((template.content.match(/@click="handleCopy\(row\)"/g) || []).length, 2)
+  await page.handleCopy({ goodsId: 8 })
+  await page.$nextTick()
+  assert.equal(page.isTravelSkuEditor, true)
+  assert.equal(page.skuList.length, 2)
+  assert.equal(page.skuList[1].parSkuId, page.skuList[0].skuId)
+  assert.equal(page.form.features.catalog_base, '<img src="/scenery.jpg">')
+  page.form.goodsImages = '/cover.jpg'
+  page.form.status = '1'
+  page.skuList[1].options[0].optionValue = '600'
+  page.preparePreview()
+  assert.equal(page.previewVisible, true)
+  page.commitForm()
+  const [action, payload] = writes.at(-1)
+  assert.equal(action, 'add')
+  assert.equal(payload.goodsImages, '/cover.jpg')
+  assert.equal(payload.deptId, 5)
+  assert.equal(payload.categoryId, 6)
+  assert.equal(payload.features[0].minContentLength, 73)
+  const [room, pkg] = payload.optionList
+  assert.equal(pkg.tmpParSkuId, room.tmpSkuId)
+  assert.ok(!('skuId' in pkg) && !('parSkuId' in pkg) && !('goodsId' in pkg))
+  assert.deepEqual(pkg.options, [{ optionType: '302', optionValue: '600' }])
+  await new Promise(resolve => setImmediate(resolve))
   page.$destroy()
 })

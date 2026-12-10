@@ -4,10 +4,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.pagehelper.Page;
 import com.github.pagehelper.PageHelper;
 import com.github.pagehelper.PageInterceptor;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.domain.AppGoods;
+import com.ruoyi.system.domain.AppGoodsRelated;
+import com.ruoyi.system.domain.AppGoodsEducationExt;
 import com.ruoyi.system.domain.AppGoodsSku;
 import com.ruoyi.system.domain.AppGoodsSkuOption;
 import com.ruoyi.system.mapper.AppGoodsMapper;
+import com.ruoyi.system.mapper.AppGoodsEducationExtMapper;
 import com.ruoyi.system.mapper.AppGoodsRelatedMapper;
 import com.ruoyi.system.mapper.AppGoodsSkuMapper;
 import com.ruoyi.system.mapper.AppGoodsSkuOptionMapper;
@@ -51,6 +55,10 @@ class TravelSkuEditorDatabaseTest {
         jdbc.execute("create table app_goods_sku_option(option_id bigint auto_increment primary key, goods_id bigint,"
                 + "sku_id bigint, option_name varchar, option_param varchar, create_time timestamp, status varchar,"
                 + "option_type varchar, option_value varchar, option_value_unit varchar, option_sort int, sku_seq_no int)");
+        jdbc.execute("create table app_goods_education_ext(ext_id bigint auto_increment primary key, goods_id bigint unique,"
+                + "course_time varchar, course_place varchar, teacher_name varchar, lesson_count int, class_size_max int,"
+                + "class_size_min int, start_date date, signup_start date, signup_end date, signup_closed boolean default false,"
+                + "material_note varchar, consult_phone varchar, create_time timestamp, update_time timestamp)");
         jdbc.execute("create table app_goods_order_detail(sku_id bigint, self_sku_id bigint)");
         jdbc.execute("create table app_goods_order(goods_id bigint, goods_count bigint, pay_status varchar, status varchar)");
         jdbc.execute("create table sys_dept(dept_id bigint primary key, dept_name varchar)");
@@ -63,7 +71,7 @@ class TravelSkuEditorDatabaseTest {
         factory.setDataSource(ds);
         factory.setConfiguration(config);
         factory.setTypeAliasesPackage("com.ruoyi.system.domain");
-        factory.setMapperLocations(Arrays.stream(new String[]{"AppGoods", "AppGoodsSku", "AppGoodsSkuOption", "AppGoodsRelated"})
+        factory.setMapperLocations(Arrays.stream(new String[]{"AppGoods", "AppGoodsSku", "AppGoodsSkuOption", "AppGoodsRelated", "AppGoodsEducationExt"})
                 .map(name -> new ClassPathResource("mapper/system/" + name + "Mapper.xml")).toArray(ClassPathResource[]::new));
         SqlSessionTemplate session = new SqlSessionTemplate(factory.getObject());
         service = new AppGoodsServiceImpl();
@@ -71,6 +79,7 @@ class TravelSkuEditorDatabaseTest {
         ReflectionTestUtils.setField(service, "appGoodsSkuMapper", session.getMapper(AppGoodsSkuMapper.class));
         ReflectionTestUtils.setField(service, "appGoodsRelatedMapper", session.getMapper(AppGoodsRelatedMapper.class));
         ReflectionTestUtils.setField(service, "appGoodsSkuOptionMapper", session.getMapper(AppGoodsSkuOptionMapper.class));
+        ReflectionTestUtils.setField(service, "appGoodsEducationExtMapper", session.getMapper(AppGoodsEducationExtMapper.class));
     }
 
     @Test void updatePersistsExplicitRanksAndZeroInventory() {
@@ -180,6 +189,131 @@ class TravelSkuEditorDatabaseTest {
         assertEquals(Arrays.asList("旧房型", "历史套餐"), names(reopened));
         assertEquals("11", reopened.get(1).getParSkuId());
         assertTrue(reopened.stream().allMatch(sku -> "0".equals(sku.getStatus())));
+    }
+
+    @Test void copyInsertsNewSkuAndOptionIdsAndDoesNotTouchOriginalOrItsImageReferences() {
+        jdbc.update("update app_goods set status='1', goods_cover='/profile/source.jpg', view_count=37 where goods_id=7");
+        jdbc.update("insert into app_goods_sku(sku_id,goods_id,sku_name,sku_type,par_sku_id,sort_order)"
+                + " values(11,7,'原房型','200',0,1),(12,7,'原套餐','202',11,2)");
+        jdbc.update("insert into app_goods_sku_option(option_id,goods_id,sku_id,option_name,option_value)"
+                + " values(31,7,12,'原价格','100')");
+        jdbc.update("insert into app_goods_related(id,goods_id,section_id,content)"
+                + " values(41,7,'basic','原详情')");
+        AppGoods draft = hotel();
+        draft.setGoodsCover("/profile/source.jpg");
+        draft.setGoodsImages("/profile/banner.jpg");
+        draft.setStatus("1");
+        draft.setViewCount(0L);
+        draft.setDeptId(3L);
+        draft.setCategoryId(4L);
+        AppGoodsSku room = sku("副本房型", "200", 1, 2);
+        room.setSkuId(11L);
+        room.setGoodsId(7L);
+        room.setTmpSkuId("temp_copy_room");
+        AppGoodsSku child = sku("副本套餐", "202", 2, 2);
+        child.setSkuId(12L);
+        child.setTmpParSkuId("temp_copy_room");
+        AppGoodsSkuOption price = new AppGoodsSkuOption();
+        price.setOptionId(31L);
+        price.setSkuId(12L);
+        price.setGoodsId(7L);
+        price.setOptionName("副本价格");
+        price.setOptionValue("200");
+        child.setOptions(Collections.singletonList(price));
+        draft.setOptionList(Arrays.asList(child, room));
+        AppGoodsRelated feature = new AppGoodsRelated();
+        feature.setId(41L);
+        feature.setGoodsId(7L);
+        feature.setSectionId("basic");
+        feature.setContent("副本详情");
+        feature.setMinContentLength(73L);
+        draft.setFeatures(Collections.singletonList(feature));
+
+        service.insertAppGoods(draft);
+
+        assertNotEquals(7L, draft.getGoodsId());
+        AppGoods copy = service.selectAppGoodsByGoodsId(draft.getGoodsId());
+        assertEquals(3L, copy.getDeptId());
+        assertEquals(4L, copy.getCategoryId());
+        assertEquals("1", copy.getStatus());
+        assertEquals("/profile/source.jpg", copy.getGoodsCover());
+        assertEquals("/profile/banner.jpg", copy.getGoodsImages());
+        assertEquals(0L, copy.getViewCount());
+        List<AppGoodsSku> skus = copy.getOptionList();
+        assertNotEquals(11L, skus.get(0).getSkuId());
+        assertNotEquals(12L, skus.get(1).getSkuId());
+        assertEquals(skus.get(0).getSkuId().toString(), skus.get(1).getParSkuId());
+        AppGoodsSkuOption newOption = skus.get(1).getOptions().get(0);
+        assertNotEquals(31L, newOption.getOptionId());
+        assertEquals(skus.get(1).getSkuId(), newOption.getSkuId());
+        assertEquals(copy.getGoodsId(), newOption.getGoodsId());
+        assertEquals("200", newOption.getOptionValue());
+        assertNotEquals(41L, copy.getFeatures().get(0).getId());
+        assertEquals(73L, copy.getFeatures().get(0).getMinContentLength());
+
+        service.deleteAppGoodsByGoodsId(copy.getGoodsId());
+        AppGoods original = service.selectAppGoodsByGoodsId(7L);
+        assertEquals("1", original.getStatus());
+        assertEquals(37L, original.getViewCount());
+        assertEquals("/profile/source.jpg", original.getGoodsCover());
+        assertEquals("100", original.getOptionList().get(1).getOptions().get(0).getOptionValue());
+        assertEquals("原详情", original.getFeatures().get(0).getContent());
+    }
+
+    @Test void newCourseWritesExtensionForGeneratedGoodsIdAndDoesNotInheritManualClosure() {
+        jdbc.update("update app_goods set goods_type='education' where goods_id=7");
+        jdbc.update("insert into app_goods_education_ext(ext_id,goods_id,signup_closed,teacher_name) values(50,7,true,'原讲师')");
+        AppGoods draft = hotel();
+        draft.setGoodsType("education");
+        AppGoodsEducationExt ext = new AppGoodsEducationExt();
+        ext.setExtId(50L);
+        ext.setGoodsId(7L);
+        ext.setSignupClosed(true);
+        ext.setCourseTime("周一 10:00");
+        ext.setTeacherName("副本讲师");
+        ext.setClassSizeMax(0);
+        ext.setSignupEnd("2027-12-10");
+        draft.setEducationExt(ext);
+        service.insertAppGoods(draft);
+
+        AppGoodsEducationExt copied = service.selectAppGoodsByGoodsId(draft.getGoodsId()).getEducationExt();
+        assertNotEquals(50L, copied.getExtId());
+        assertEquals(draft.getGoodsId(), copied.getGoodsId());
+        assertEquals("周一 10:00", copied.getCourseTime());
+        assertEquals("副本讲师", copied.getTeacherName());
+        assertEquals(0, copied.getClassSizeMax());
+        assertEquals("2027-12-10", copied.getSignupEnd());
+        assertFalse(copied.getSignupClosed());
+        AppGoodsEducationExt original = service.selectAppGoodsByGoodsId(7L).getEducationExt();
+        assertTrue(original.getSignupClosed());
+        assertEquals("原讲师", original.getTeacherName());
+    }
+
+    @Test void newGoodsRejectsForeignParentAndUnresolvableTemporaryParentBeforeInsertingAnything() {
+        for (String goodsType : Arrays.asList("hotel", "online")) {
+            AppGoods draft = hotel();
+            draft.setGoodsType(goodsType);
+            AppGoodsSku child = sku("孤立规格", "202", 1, 1);
+            child.setParSkuId("41");
+            draft.setOptionList(Collections.singletonList(child));
+            assertThrows(ServiceException.class, () -> service.insertAppGoods(draft));
+            child.setParSkuId("0");
+            child.setTmpParSkuId("temp_missing");
+            assertThrows(ServiceException.class, () -> service.insertAppGoods(draft));
+            assertEquals(3, jdbc.queryForObject("select count(*) from app_goods", Integer.class));
+        }
+    }
+
+    @Test void newNonTravelSkuResolvesAParentEvenWhenChildSortsFirstByType() {
+        AppGoods draft = hotel();
+        draft.setGoodsType("o2o");
+        AppGoodsSku child = sku("子规格", "200", null, 2);
+        child.setTmpParSkuId("temp_parent");
+        AppGoodsSku parent = sku("父规格", "201", null, 2);
+        parent.setTmpSkuId("temp_parent");
+        draft.setOptionList(Arrays.asList(child, parent));
+        service.insertAppGoods(draft);
+        assertEquals(parent.getSkuId().toString(), child.getParSkuId());
     }
 
     private static AppGoods hotel() {

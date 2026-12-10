@@ -122,7 +122,15 @@
       <el-table-column label="报名状态" width="112">
         <template slot-scope="{row}"><education-signup-status :row="row" :disabled="educationSignupBusy !== null" @change="setEducationSignup(row, $event)" /></template>
       </el-table-column>
-      <el-table-column label="操作" width="240" align="right"><template slot-scope="{row}"><el-button type="text" size="mini" @click="handlePreview(row)">预览</el-button><el-button type="text" size="mini" @click="openAI(row)" v-hasPermi="['system:app_goods:edit']">AI</el-button><el-button type="text" size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_goods:edit']">编辑</el-button><el-button size="mini" :type="String(row.status) === '1' ? 'default' : 'primary'" :loading="publicationBusy === row.goodsId" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_goods:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button></template></el-table-column>
+      <el-table-column label="操作" width="280" align="center" class-name="listing-row-actions">
+        <template slot-scope="{row}">
+          <el-button type="text" size="mini" @click="handlePreview(row)">预览</el-button>
+          <el-button type="text" size="mini" @click="openAI(row)" v-hasPermi="['system:app_goods:edit']">AI</el-button>
+          <el-button type="text" size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_goods:edit']">编辑</el-button>
+          <el-button v-if="canCopy" type="text" size="mini" :disabled="editorLoading" @click="handleCopy(row)">复制</el-button>
+          <el-button size="mini" :type="String(row.status) === '1' ? 'default' : 'primary'" :loading="publicationBusy === row.goodsId" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_goods:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button>
+        </template>
+      </el-table-column>
     </el-table>
 
     <div v-loading="loading" class="listing-mobile">
@@ -141,6 +149,7 @@
           <el-button size="mini" @click="handlePreview(row)">预览</el-button>
           <el-button size="mini" @click="openAI(row)" v-hasPermi="['system:app_goods:edit']">AI</el-button>
           <el-button size="mini" @click="handleUpdate(row)" v-hasPermi="['system:app_goods:edit']">编辑</el-button>
+          <el-button v-if="canCopy" size="mini" :disabled="editorLoading" @click="handleCopy(row)">复制</el-button>
           <el-button size="mini" type="primary" :disabled="publicationBusy !== null" @click="togglePublication(row)" v-hasPermi="['system:app_goods:edit']">{{ String(row.status) === '1' ? '下架' : '上架' }}</el-button>
         </div>
       </article>
@@ -151,7 +160,7 @@
 
     <listing-preview :visible.sync="previewVisible" :confirmable="previewConfirmable" :busy="saving" :name="form.goodsName" :cover="form.goodsCover" :status="form.status" :rows="previewRows" :sections="previewSections" @confirm="commitForm" />
     <!-- 添加或修改商品对话框 -->
-    <el-dialog :title="title" :visible.sync="open" width="900px" custom-class="listing-editor" append-to-body :before-close="requestEditorClose" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
+    <el-dialog :title="title" :visible.sync="open" width="900px" custom-class="listing-editor" append-to-body destroy-on-close :before-close="requestEditorClose" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <el-form ref="form" :model="form" :rules="rules" label-width="100px"><el-tabs v-model="editSection"><el-tab-pane label="基本信息" name="basic">
         <!--        <el-form-item label="祖级分类" prop="categoryIds">-->
         <!--          <el-input v-model="form.categoryIds" placeholder="请输入祖级分类" />-->
@@ -660,6 +669,7 @@
 <script>
 import { exportQuery } from '@/utils/guanjia.mjs'
 import { listApp_goods, getApp_goods, delApp_goods, addApp_goods, updateApp_goods, changeGoodsPublication, changeEducationSignup } from "@/api/system/app_goods";
+import { createListingCopy, submitListingCopy } from '@/utils/listing-copy.mjs'
 import ListingPreview from '@/components/ListingPreview'
 import EducationSignupStatus from './EducationSignupStatus.vue'
 import TravelSkuTable from './TravelSkuTable.vue'
@@ -695,6 +705,7 @@ export default {
     return {
       initialPublicationStatus: '0', editSection: 'basic', previewVisible: false, previewConfirmable: false, saving: false, publicationBusy: null, educationSignupBusy: null,
       editorBaseline: null,
+      editorLoading: false, copyMode: false,
       closePromptVisible: false,
       goodsId: null,
       goodsInfo: {},
@@ -833,6 +844,7 @@ export default {
     };
   },
   computed: {
+    canCopy() { return this.$auth.hasPermiAnd(['system:app_goods:query', 'system:app_goods:add']) },
     previewRows() {
       const rows = [
         { label: '类型', value: this.typeLabel(this.form.goodsType) },
@@ -920,16 +932,7 @@ export default {
       this.syncTableLayout()
     },
     'form.goodsType'(val) {
-      if (val === 'education') {
-        this.form.isSku = 0;
-        if (!this.form.educationExt) {
-          this.$set(this.form, 'educationExt', this.createDefaultEducationExt());
-        }
-        if (!this.form.unit) {
-          this.form.unit = '期';
-        }
-      }
-
+      if (val === 'education') this.applyEducationDefaults()
     }
   },
   created() {
@@ -954,11 +957,18 @@ export default {
     typeLabel(type) { return ((this.dict.type.goods_type || []).find(item => item.value === type) || {}).label || '商品' },
     categoryLabel(id) { return treeLabel(this.app_goods_categoryOptions, id) || '未分类' },
     async handlePreview(row) {
-      const response = await getApp_goods(row.goodsId)
-      this.form = response.data
-      this.skuList = response.data.optionList || []
-      this.previewConfirmable = false
-      this.previewVisible = true
+      if (this.open || this.previewVisible || this.editorLoading) return
+      this.editorLoading = true
+      try {
+        const response = await getApp_goods(row.goodsId)
+        if (!response.data || this._isDestroyed) return
+        this.form = response.data
+        this.skuList = response.data.optionList || []
+        this.previewConfirmable = false
+        this.previewVisible = true
+      } finally {
+        this.editorLoading = false
+      }
     },
     preparePreview() {
       this.$refs.form.validate((valid, fields) => {
@@ -1005,6 +1015,11 @@ export default {
         await this.getList()
       } catch (error) { /* API errors are displayed by the request interceptor. */ }
       finally { this.educationSignupBusy = null }
+    },
+    applyEducationDefaults() {
+      this.$set(this.form, 'isSku', 0)
+      if (!this.form.educationExt) this.$set(this.form, 'educationExt', this.createDefaultEducationExt())
+      if (!this.form.unit) this.$set(this.form, 'unit', '期')
     },
     createDefaultEducationExt() {
       return {
@@ -1257,7 +1272,8 @@ export default {
           this.$modal.msgError('请先处理该规格下的子规格')
           return
         }
-        this.$modal.confirm('确认移除规格「' + row.skuName + '」？保存时，需要保留给历史订单的规格会停用。').then(() => {
+        const hint = this.copyMode ? '' : '保存时，需要保留给历史订单的规格会停用。'
+        this.$modal.confirm('确认移除规格「' + row.skuName + '」？' + hint).then(() => {
           const index = this.skuList.findIndex(sku => sku.skuId === row.skuId)
           if (index < 0) return
           this.skuList.splice(index, 1)
@@ -1573,6 +1589,7 @@ export default {
     },
     // 表单重置
     reset() {
+      this.copyMode = false;
       this.initialPublicationStatus = '0';
       this.form = {
         goodsId: null,
@@ -1664,102 +1681,64 @@ export default {
     },
     /** 新增按钮操作 */
     handleAdd() {
+      if (this.open || this.previewVisible || this.editorLoading) return
       this.editSection = 'basic';
       this.reset();
       this.getCategoryTreeselect();
       this.getDeptTreeselect();
       this.openListingEditor("添加商品");
     },
-    /** 修改按钮操作 */
     handleUpdate(row) {
-      this.editSection = 'basic';
-      this.reset();
-      this.getCategoryTreeselect();
-      this.getDeptTreeselect();
-      const goodsId = row.goodsId || this.ids
-      getApp_goods(goodsId).then(response => {
-        this.form = response.data;
-        this.initialPublicationStatus = String(response.data.status);
-        if (this.form.goodsType === 'education' && !this.form.educationExt) {
-          this.$set(this.form, 'educationExt', this.createDefaultEducationExt());
+      return this.loadListingEditor(row.goodsId || this.ids[0], false)
+    },
+    handleCopy(row) {
+      if (this.canCopy) return this.loadListingEditor(row.goodsId, true)
+    },
+    async loadListingEditor(goodsId, copy) {
+      if (!goodsId || this.open || this.previewVisible || this.editorLoading) return
+      this.editorLoading = true
+      try {
+        const { data } = await getApp_goods(goodsId)
+        if (this._isDestroyed) return
+        if (!data) {
+          this.$modal.msgError('商品不存在或已删除')
+          return
         }
-        // 加载SKU数据（如果存在）
-        if (response.data.optionList) {
-          this.skuList = response.data.optionList.map(sku => this.normalizeSkuStatus(sku));
+        let detail = data
+        if (copy) {
+          try {
+            detail = createListingCopy('goods', data)
+          } catch (error) {
+            this.$modal.msgError(error.message)
+            return
+          }
         }
-        // 确保 features 对象存在
-        if (!this.form.features) {
-          this.form.features = {};
+        this.reset()
+        this.copyMode = copy
+        this.editSection = 'basic'
+        this.getCategoryTreeselect()
+        this.getDeptTreeselect()
+        this.form = detail
+        this.initialPublicationStatus = String(detail.status)
+        if (this.isEducationGoods) this.applyEducationDefaults()
+        this.skuList = (detail.optionList || []).map(sku => this.normalizeSkuStatus(sku))
+        if (Array.isArray(detail.features)) {
+          const featureList = detail.features
+          this.form.features = {}
+          featureList.forEach(item => {
+            const key = item.sectionId
+            this.featureTabs.push({ key, label: item.sectionName, custom: true, minContentLength: item.minContentLength })
+            this.$set(this.form.features, key, item.content || '')
+          })
+        } else {
+          this.form.features = detail.features || {}
+          this.featureTabs = Object.keys(this.form.features).map(key => ({ key, label: this.formatLabel(key), custom: true }))
         }
-        /*if (!this.form.features) {
-          Object.keys(this.form.features).forEach(key => {
-            this.featureTabs.push({
-              key: key,
-              label: this.formatLabel(key),
-              custom: true
-            });
-          });
-        }
-        // 设置默认激活标签
-        if (this.featureTabs.length > 0 && !this.activeFeatureTab) {
-          this.activeFeatureTab = this.featureTabs[0].key;
-        }*/
-        /*if (this.form.featureTabs) {
-          this.featureTabs = this.form.featureTabs;
-        } else if (this.form.features) {
-          Object.keys(this.form.features).forEach(key => {
-            this.featureTabs.push({
-              key: key,
-              label: this.formatLabel(key),
-              custom: true
-            });
-          });
-        }
-        // 设置默认激活标签
-        if (this.featureTabs.length > 0 && !this.activeFeatureTab) {
-          this.activeFeatureTab = this.featureTabs[0].key;
-        }*/
-        // 处理商品特色数据
-        // 如果后端返回的是 featureList 数组格式，需要转换为 features 对象和 featureTabs 数组
-        const featureList = response.data.features;
-        if (featureList && Array.isArray(featureList)) {
-          // 清空现有数据
-          this.featureTabs = [];
-          this.form.features = {};
-
-          // 转换数据结构
-          featureList.forEach((item, index) => {
-            const key = item.sectionId;
-            const label = item.sectionName;
-
-            // 构建 featureTabs
-            this.featureTabs.push({
-              key: key,
-              label: label,
-              custom: true
-            });
-
-            // 构建 features 对象
-            this.$set(this.form.features, key, item.content || '');
-          });
-        } else if (this.form.features && typeof this.form.features === 'object') {
-          // 如果已经是 features 对象格式，直接构建 featureTabs
-          this.featureTabs = [];
-          Object.keys(this.form.features).forEach(key => {
-            this.featureTabs.push({
-              key: key,
-              label: this.formatLabel(key),
-              custom: true
-            });
-          });
-        }
-
-        // 设置默认激活标签
-        if (this.featureTabs.length > 0 && !this.activeFeatureTab) {
-          this.activeFeatureTab = this.featureTabs[0].key;
-        }
-        this.openListingEditor("修改商品");
-      });
+        if (this.featureTabs.length) this.activeFeatureTab = this.featureTabs[0].key
+        this.openListingEditor(copy ? '复制商品' : '修改商品')
+      } finally {
+        this.editorLoading = false
+      }
     },
     // 格式化标签显示名称
     formatLabel(key) {
@@ -1779,7 +1758,7 @@ export default {
     commitForm() {
       if (this.saving) return;
       this.$refs["form"].validate(valid => {
-        if (valid) {
+        if (valid && !this.saving) {
           const travelSkus = this.isTravelSkuEditor && this.form.isSku === 1
           const skuDraft = travelSkus ? travelSkuRows(this.skuList).map(row => row.sku) : this.skuList
           const skuError = travelSkus && travelSkuValidation(skuDraft, this.form.optionList)
@@ -1801,7 +1780,7 @@ export default {
                   sectionName: featureTab.label,
                   content: this.form.features[key],
                   sortOrder: index,
-                  minContentLength: 250 // 默认值
+                  minContentLength: featureTab.minContentLength ?? 250
                 });
               }
             });
@@ -1857,22 +1836,16 @@ export default {
             const ext = formData.educationExt || this.createDefaultEducationExt()
             formData.educationExt = { ...ext, signupEnd: ext.signupEnd || '' }
           }
-          this.saving = true;
-          if (this.form.goodsId != null) {
-            updateApp_goods(formData).then(response => {
-              this.$modal.msgSuccess("修改成功");
-              this.previewVisible = false;
-              this.open = false;
-              this.getList();
-            }).finally(() => { this.saving = false });
-          } else {
-            addApp_goods(formData).then(response => {
-              this.$modal.msgSuccess("新增成功");
-              this.previewVisible = false;
-              this.open = false;
-              this.getList();
-            }).finally(() => { this.saving = false });
-          }
+          const updating = !this.copyMode && this.form.goodsId != null
+          this.saving = true
+          const request = this.copyMode ? submitListingCopy('goods', formData, addApp_goods)
+            : updating ? updateApp_goods(formData) : addApp_goods(formData)
+          request.then(() => {
+            this.$modal.msgSuccess(updating ? '修改成功' : '新增成功')
+            this.previewVisible = false
+            this.open = false
+            this.getList()
+          }).finally(() => { this.saving = false })
         }
       });
     },
