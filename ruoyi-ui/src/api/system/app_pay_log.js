@@ -10,10 +10,11 @@ export function listApp_pay_log(query) {
 }
 
 // 查询支付记录详细
-export function getApp_pay_log(logId) {
+export function getApp_pay_log(logId, { silentError = false } = {}) {
   return request({
     url: '/system/app_pay_log/' + logId,
-    method: 'get'
+    method: 'get',
+    silentError
   })
 }
 

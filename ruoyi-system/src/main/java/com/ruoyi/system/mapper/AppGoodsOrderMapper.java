@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.ruoyi.system.domain.AppGoodsOrder;
+import com.ruoyi.system.domain.AdminOrderListRow;
 
 /**
  * 商品订单Mapper接口
@@ -32,6 +33,8 @@ public interface AppGoodsOrderMapper
      * @return 商品订单集合
      */
     public List<AppGoodsOrder> selectAppGoodsOrderList(AppGoodsOrder appGoodsOrder);
+
+    List<AdminOrderListRow> selectCombinedAdminOrderList(AppGoodsOrder filter);
 
     /**
      * 新增商品订单

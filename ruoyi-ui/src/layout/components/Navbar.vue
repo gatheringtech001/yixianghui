@@ -6,6 +6,8 @@
     <top-nav v-if="topNav" id="topmenu-container" class="topmenu-container" />
 
     <div class="right-menu">
+      <admin-todo-bell />
+      <el-button class="guanjia-nav-button" type="text" icon="el-icon-magic-stick" @click="$root.$emit('guanjia:open')">聚英 AI</el-button>
       <template v-if="device!=='mobile'">
         <search id="header-search" class="right-menu-item" />
 
@@ -26,8 +28,8 @@
       </template>
 
       <el-dropdown class="avatar-container right-menu-item hover-effect" trigger="click">
-        <div class="avatar-wrapper">
-          <img :src="avatar" class="user-avatar">
+        <div class="avatar-wrapper" aria-label="账号菜单">
+          <account-avatar :src="avatar" />
           <i class="el-icon-caret-bottom" />
         </div>
         <el-dropdown-menu slot="dropdown">
@@ -48,23 +50,27 @@
 
 <script>
 import { mapGetters } from 'vuex'
+import AdminTodoBell from '@/components/AdminTodos/Bell'
 import Breadcrumb from '@/components/Breadcrumb'
 import TopNav from '@/components/TopNav'
 import Hamburger from '@/components/Hamburger'
 import Screenfull from '@/components/Screenfull'
 import SizeSelect from '@/components/SizeSelect'
 import Search from '@/components/HeaderSearch'
+import AccountAvatar from '@/components/AccountAvatar'
 import RuoYiGit from '@/components/RuoYi/Git'
 import RuoYiDoc from '@/components/RuoYi/Doc'
 
 export default {
   components: {
+    AdminTodoBell,
     Breadcrumb,
     TopNav,
     Hamburger,
     Screenfull,
     SizeSelect,
     Search,
+    AccountAvatar,
     RuoYiGit,
     RuoYiDoc
   },
@@ -111,7 +117,10 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+.guanjia-nav-button { padding: 0 10px; height: 50px; vertical-align: top; }
 .navbar {
+  display: flex;
+  align-items: center;
   height: 50px;
   overflow: hidden;
   position: relative;
@@ -119,6 +128,7 @@ export default {
   box-shadow: 0 1px 4px rgba(0,21,41,.08);
 
   .hamburger-container {
+    flex-shrink: 0;
     line-height: 46px;
     height: 100%;
     float: left;
@@ -132,7 +142,16 @@ export default {
   }
 
   .breadcrumb-container {
-    float: left;
+    flex: 1;
+    min-width: 0;
+    height: 50px;
+    overflow: hidden;
+    white-space: nowrap;
+
+    ::v-deep .el-breadcrumb__item {
+      float: none;
+      display: inline-block;
+    }
   }
 
   .topmenu-container {
@@ -146,7 +165,8 @@ export default {
   }
 
   .right-menu {
-    float: right;
+    flex-shrink: 0;
+    margin-left: auto;
     height: 100%;
     line-height: 50px;
 
@@ -173,24 +193,19 @@ export default {
     }
 
     .avatar-container {
-      margin-right: 30px;
+      margin-right: 12px;
+      vertical-align: top;
 
       .avatar-wrapper {
         margin-top: 5px;
-        position: relative;
-
-        .user-avatar {
-          cursor: pointer;
-          width: 40px;
-          height: 40px;
-          border-radius: 10px;
-        }
+        display: flex;
+        align-items: center;
+        height: 40px;
+        cursor: pointer;
 
         .el-icon-caret-bottom {
           cursor: pointer;
-          position: absolute;
-          right: -20px;
-          top: 25px;
+          margin-left: 8px;
           font-size: 12px;
         }
       }

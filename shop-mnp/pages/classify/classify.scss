@@ -89,7 +89,7 @@ $rail-bg: #f6f3ed;
 		}
 
 		&.active {
-			background: $ink;
+			background: $accent;
 			color: #fff;
 
 			.switcher-icon {
@@ -101,6 +101,7 @@ $rail-bg: #f6f3ed;
 }
 
 .page_body_view {
+	position: relative;
 	width: 100%;
 	flex: 1;
 	height: 0; /* 配合 flex:1，避免被子元素撑开导致顶部搜索/Tab被挤出视口 */
@@ -111,6 +112,24 @@ $rail-bg: #f6f3ed;
 	padding: 0 0 0 28rpx;
 	box-sizing: border-box;
 	overflow: hidden;
+}
+
+.yunnan-preparing-mask {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	z-index: 2;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 28rpx;
+	padding: 48rpx;
+	box-sizing: border-box;
+	background: #f7f7f5;
+	text { color: #701018; font-size: 32rpx; line-height: 1.8; text-align: center; font-weight: 600; }
 }
 
 .category-rail {
@@ -332,6 +351,14 @@ $rail-bg: #f6f3ed;
 		flex: 1;
 	}
 
+	.course-sales {
+		color: $muted;
+		font-size: 24rpx;
+		line-height: 1.4;
+		flex: 1;
+		text-align: center;
+	}
+
 	.price {
 		color: $accent;
 		font-size: 40rpx;
@@ -356,7 +383,7 @@ $rail-bg: #f6f3ed;
 		align-items: center;
 		justify-content: center;
 		min-width: 168rpx;
-		min-height: 62rpx;
+		min-height: 44px;
 		padding: 0 24rpx;
 		border-radius: 16rpx;
 		background: $accent;
@@ -415,5 +442,30 @@ $rail-bg: #f6f3ed;
 		color: #fff;
 		font-size: 26rpx;
 		font-weight: 760;
+	}
+}
+.cart-entry { display: inline-flex; align-items: center; justify-content: center; gap: 8rpx; min-width: 150rpx; min-height: 80rpx; margin-left: 16rpx; color: #701018; font-size: 28rpx; flex-shrink: 0; }
+
+.content-error {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 16rpx;
+	padding: 32rpx 20rpx;
+	color: $muted;
+	font-size: 26rpx;
+	text-align: center;
+
+	.retry-button {
+		min-height: 44px;
+		padding: 0 32rpx;
+		margin: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: 16rpx;
+		background: $accent;
+		color: #fff;
+		font-size: 28rpx;
 	}
 }

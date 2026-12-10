@@ -1,6 +1,7 @@
 package com.ruoyi.system.mapper;
 
 import com.ruoyi.system.domain.AppGoodsEducationExt;
+import org.apache.ibatis.annotations.Param;
 
 public interface AppGoodsEducationExtMapper
 {
@@ -9,6 +10,8 @@ public interface AppGoodsEducationExtMapper
     int insertAppGoodsEducationExt(AppGoodsEducationExt ext);
 
     int updateAppGoodsEducationExt(AppGoodsEducationExt ext);
+
+    int changeUndatedCourseSignup(@Param("goodsId") Long goodsId, @Param("ended") boolean ended);
 
     int deleteAppGoodsEducationExtByGoodsId(Long goodsId);
 }

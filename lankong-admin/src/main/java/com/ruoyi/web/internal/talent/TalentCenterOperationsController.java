@@ -11,16 +11,34 @@ import org.springframework.web.bind.annotation.RestController;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.system.domain.talent.TalentCenterOperationUpdateRequest;
 import com.ruoyi.system.service.TalentCenterOperationsService;
+import com.ruoyi.system.service.TalentCenterTestViewService;
+import com.ruoyi.system.domain.talent.TalentCenterApiException;
 
 @RestController
 @RequestMapping("/internal/talent-center/v1/operations")
 public class TalentCenterOperationsController
 {
     private final TalentCenterOperationsService service;
+    private final TalentCenterTestViewService testView;
 
-    public TalentCenterOperationsController(TalentCenterOperationsService service)
+    public TalentCenterOperationsController(TalentCenterOperationsService service, TalentCenterTestViewService testView)
     {
         this.service = service;
+        this.testView = testView;
+    }
+
+    @GetMapping("/test-view")
+    public AjaxResult testView(HttpServletRequest request)
+    {
+        return AjaxResult.success(testView.status(actorId(request)));
+    }
+
+    @PutMapping("/test-view/{state}")
+    public AjaxResult switchTestView(@PathVariable String state, HttpServletRequest request)
+    {
+        if (!"on".equals(state) && !"off".equals(state))
+            throw new TalentCenterApiException(400, "测试视角参数不正确");
+        return AjaxResult.success(testView.setEnabled(actorId(request), "on".equals(state)));
     }
 
     @GetMapping
@@ -34,12 +52,17 @@ public class TalentCenterOperationsController
     {
         return AjaxResult.success(service.actorStatus(actorId(request), actorScope(request)));
     }
-
-    @GetMapping("/commissions/{recipient}/{before}")
-    public AjaxResult commissions(@PathVariable String recipient, @PathVariable String before,
-            HttpServletRequest request)
+    @GetMapping("/orders/{recordId}")
+    public AjaxResult order(@PathVariable String recordId, HttpServletRequest request)
     {
-        return AjaxResult.success(service.commissions(actorId(request), actorScope(request), recipient, before));
+        return AjaxResult.success(service.order(actorId(request), actorScope(request), recordId));
+    }
+
+    @GetMapping({"/commissions/{recipient}/{before}", "/commissions/{recipient}/{before}/{month}"})
+    public AjaxResult commissions(@PathVariable String recipient, @PathVariable String before,
+            @PathVariable(required = false) String month, HttpServletRequest request)
+    {
+        return AjaxResult.success(service.commissions(actorId(request), actorScope(request), recipient, before, month));
     }
 
     @PutMapping("/{businessLine}/{resource}/{recordId}")

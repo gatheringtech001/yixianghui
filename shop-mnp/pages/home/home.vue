@@ -1,5 +1,5 @@
 <template>
-	<view class="page">
+	<view class="page" :class="displayModeClass">
 		<u-navbar class="weapp-nav-box home-nav" :is-back="false" :background="{ background: '#EFEBDF' }" :border-bottom="false">
 			<view class="slot-wrap home-brand">
 				<image v-if="brandLogoDisplay" class="brand-logo" :src="brandLogoDisplay" mode="aspectFit" />
@@ -36,13 +36,13 @@
 					class="recommendation-swiper"
 					indicator-dots
 					circular
-					autoplay
+					:autoplay="!isSeniorMode"
 					interval="4200"
 					duration="500"
 				>
 					<swiper-item v-for="item in recommendations" :key="item.key">
 						<view class="recommendation-card" @click="openRecommendation(item)">
-							<image class="recommendation-image" :src="mediaUrl(item.image)" mode="aspectFill" />
+							<image class="recommendation-image" :src="mediaUrl(item.image)" mode="aspectFill" @error="onCatalogImageError(item.image)" />
 							<view class="recommendation-shade"></view>
 							<view class="recommendation-copy">
 								<text class="recommendation-section">{{ item.section }}</text>
@@ -55,10 +55,8 @@
 
 				<view class="housekeeper">
 					<image class="housekeeper-avatar" :src="housekeeperAvatarDisplay" mode="aspectFill" />
-					<view class="housekeeper-copy">
-						<view class="title">添加逸享荟小管家</view>
-						<view class="slogan">全程管家式服务，为您的生活保驾护航</view>
-					</view>
+					<view class="housekeeper-title title">添加逸享荟小管家</view>
+					<view class="housekeeper-slogan slogan"><text class="housekeeper-line">全程管家式服务<text v-if="!isSeniorMode">，</text></text><text class="housekeeper-line">{{ isSeniorMode ? '为您保驾护航' : '为您的生活保驾护航' }}</text></view>
 					<view class="housekeeper-btn" @click.stop="openHousekeeper">添加管家</view>
 				</view>
 
@@ -67,7 +65,7 @@
 						<image class="entry-bg" src="/static/home-design/entry-stay-wide.jpg" mode="aspectFill" />
 						<view class="entry-copy">
 							<text class="entry-title">全国旅居</text>
-							<text class="entry-desc">精选目的地<text>管家陪同 · 适老友好</text></text>
+							<text class="entry-desc">精选目的地<text v-if="isSeniorMode">管家陪同<text>适老友好</text></text><text v-else>管家陪同 · 适老友好</text></text>
 						</view>
 					</view>
 					<view class="secondary-entry-grid">
@@ -102,9 +100,9 @@
 				<swiper
 					v-if="hotCardList.length"
 					class="city-swiper"
-					:autoplay="hotCardList.length > 5"
+					:autoplay="!isSeniorMode && hotCardList.length > 5"
 					:circular="hotCardList.length > 5"
-					:display-multiple-items="Math.min(5, hotCardList.length)"
+					:display-multiple-items="Math.min(isSeniorMode ? 3 : 5, hotCardList.length)"
 					interval="2500"
 					duration="600"
 					@change="onHotCitySwiperChange"
@@ -119,7 +117,7 @@
 							:class="{ active: selectedCityIndex === index }"
 							@click="changeSiteHandle(item, index)"
 						>
-							<image class="city-image" :src="getCityImageUrl(item)" mode="aspectFill" />
+							<image class="city-image" :src="getCityImageUrl(item)" mode="aspectFill" lazy-load @error="onCatalogImageError(item.adImage)" />
 							<text class="city-name">{{ item.adName }}</text>
 						</view>
 					</swiper-item>
@@ -139,7 +137,7 @@
 							:data-goods-type="goods.goodsType || ''"
 							@tap.stop="goProdDetail"
 						>
-							<image class="product-cover" :src="host + goods.goodsCover" mode="aspectFill" />
+							<image class="product-cover" :src="mediaUrl(goods.goodsCover)" mode="aspectFill" lazy-load @error="onCatalogImageError(goods.goodsCover)" />
 							<view class="product-body">
 								<view class="product-title">{{ goods.goodsName }}</view>
 								<view class="product-tags" v-if="visibleGoodsTags(goods.tags).length">
@@ -149,13 +147,13 @@
 										:key="j"
 									>{{ tag }}</text>
 								</view>
-								<view class="product-price-row">
-									<view class="product-price">
-										<text class="price">¥{{ goods.price }}</text>
-									</view>
-									<view class="product-btn">
-										<text>{{ goods.goodsType == 'online' || goods.goodsType == 'o2o' ? '购买' : '预订' }}</text>
-									</view>
+							</view>
+							<view class="product-price-row">
+								<view class="product-price">
+									<text class="price">¥{{ goods.price }}</text>
+								</view>
+								<view class="product-btn">
+									<text>{{ goods.goodsType == 'online' || goods.goodsType == 'o2o' ? '购买' : '预订' }}</text>
 								</view>
 							</view>
 						</view>
@@ -233,7 +231,8 @@
 	import LocationService from '@/utils/location'
 	import {
 		parseInvitePageOptions,
-		getDistributionLaunchSource
+		getDistributionLaunchSource,
+		clearDistributionLaunchSource
 	} from '@/utils/invite'
 	import { getDistributionOffer, claimDistributionCoupon } from '@/api/member/index'
 	import sharePageMixin from '@/utils/sharePageMixin'
@@ -247,15 +246,17 @@
 		loadAdImageUrl
 	} from '@/utils/adAsset'
 	import {
-		getGoodsCatrgorys,
-		getGoodsList
-	} from '@/api/shop/index'
+		getCatalogCategories as getGoodsCatrgorys,
+		getCatalogGoods as getGoodsList,
+		getCatalogActivities as getActivityList,
+		clearCatalogCache
+	} from '@/utils/catalogRequests'
+	import { catalogImageUrl, catalogImageKey } from '@/utils/catalogImage'
 	import {
 		buildHotCityCards,
 		isVisibleCatalogGoods,
 		isVisibleTravelGoods
 	} from '@/utils/travelCatalog'
-	import { getActivityList } from '@/api/activity/index'
 	import {
 		CUSTOMER_SERVICE_POSITION_ID,
 		HOUSEKEEPER_ROTATION_KEY,
@@ -270,6 +271,7 @@
 		data() {
 			return {
 				host: this.$host,
+				failedCatalogImages: {},
 				siteInfo: null,
 				recommendations: [],
 				hotCardList: [],
@@ -336,24 +338,30 @@
 		methods: {
 			async loadDistributionOffer() {
 				const source = getDistributionLaunchSource()
-				if (!source) return
+				if (!source) {
+					this.showDistributionCoupon = false
+					this.distributionOfferKey = ''
+					this.loadingDistributionKey = ''
+					return
+				}
 				const user = uni.getStorageSync('userInfo') || {}
-				const key = `${user.userId || 'guest'}:${source.channelCode}:${source.sourceAppId || ''}`
+				const key = `${user.userId || 'guest'}:${source.channelCode}:${source.sourceAppId || ''}:${source.entryId || ''}`
+				if (this.distributionOfferKey === key || this.loadingDistributionKey === key) return
 				if (!uni.getStorageSync('token')) {
 					this.distributionOffer = null
-					this.distributionOfferKey = ''
+					this.distributionOfferKey = key
 					this.showDistributionCoupon = true
 					return
 				}
-				if (this.distributionOfferKey === key || this.loadingDistributionKey === key) return
 				this.loadingDistributionKey = key
 				try {
 					const response = await getDistributionOffer(source)
-					if (this.loadingDistributionKey !== key) return
+					if (this.loadingDistributionKey !== key || getDistributionLaunchSource() !== source) return
 					this.distributionOfferKey = key
-					this.distributionOfferSource = { ...source }
+					this.distributionOfferSource = source
 					this.distributionOffer = response.data
-					this.showDistributionCoupon = true
+					this.showDistributionCoupon = !response.data.claimed
+					if (response.data.claimed) clearDistributionLaunchSource()
 				} catch (error) {
 					console.warn('[distribution] offer unavailable:', error.message)
 				} finally {
@@ -373,13 +381,19 @@
 				}
 				if (this.distributionOffer.claimed) {
 					this.showDistributionCoupon = false
-					this.goToServiceTab()
+					clearDistributionLaunchSource()
 					return
 				}
 				this.claimingCoupon = true
+				const source = this.distributionOfferSource
+				const offer = this.distributionOffer
 				try {
-					await claimDistributionCoupon(this.distributionOfferSource)
-					this.distributionOffer.claimed = true
+					await claimDistributionCoupon(source)
+					offer.claimed = true
+					if (getDistributionLaunchSource() === source) {
+						this.showDistributionCoupon = false
+						clearDistributionLaunchSource()
+					}
 					uni.showToast({ title: '领取成功', icon: 'success' })
 				} catch (error) {
 					uni.showToast({ title: error.message || '领取失败', icon: 'none' })
@@ -450,6 +464,7 @@
 				}
 			},
 			async refreshHomeData() {
+				clearCatalogCache()
 				const prevIndex = this.selectedCityIndex
 				const prevCategoryId = this.currentCategoryId
 				try {
@@ -574,19 +589,22 @@
 				this.loadCurrentGoodsList()
 			},
 			async loadCurrentGoodsList() {
+				const categoryId = this.currentCategoryId
 				if (!this.currentCategoryId) {
 					this.currentGoodsList = []
 					return
 				}
 				try {
 					const res = await getGoodsList({
-						categoryId: this.currentCategoryId,
+						categoryId,
 						ignoreSite: true
 					})
+					if (String(categoryId) !== String(this.currentCategoryId)) return
 					const list = res.data || []
 					this.currentGoodsList = list.filter(isVisibleTravelGoods)
 					this.hotGoods = this.currentGoodsList.filter(v => v.isHot == 1)
 				} catch (error) {
+					if (String(categoryId) !== String(this.currentCategoryId)) return
 					console.error('加载商品失败:', error)
 					this.currentGoodsList = []
 				}
@@ -599,7 +617,7 @@
 			},
 			async gethotCardList(skipInit = false) {
 				const categories = await this.getClsList(true)
-				await this.loadRecommendations(categories)
+				const recommendations = this.loadRecommendations(categories)
 				const travel = categories.find(item => (
 					String(item.categoryName || '').trim() === '全国旅居'
 				))
@@ -619,11 +637,15 @@
 				if (!skipInit) {
 					this.initCitySelection()
 				}
+				await recommendations
 				return this.hotCardList
 			},
 			mediaUrl(path) {
-				if (!path || String(path).startsWith('/static/')) return path || ''
-				return /^https?:\/\//.test(path) ? path : this.host + path
+				return catalogImageUrl(path, this.host, this.failedCatalogImages)
+			},
+			onCatalogImageError(path) {
+				const key = catalogImageKey(path, this.host)
+				if (!this.failedCatalogImages[key]) this.$set(this.failedCatalogImages, key, true)
 			},
 			pickRandom(rows) {
 				if (!rows || !rows.length) return null
@@ -632,7 +654,6 @@
 			async loadRecommendations(categories) {
 				const sectionConfig = [
 					{ name: '全国旅居', kind: 'goods', filter: isVisibleTravelGoods },
-					{ name: '云南好物', kind: 'goods', filter: isVisibleCatalogGoods },
 					{ name: '老年教育', label: '芳华学院', kind: 'goods', filter: isVisibleCatalogGoods }
 				]
 				const goodsRequests = sectionConfig.map(async config => {
@@ -688,8 +709,7 @@
 			},
 			getCityImageUrl(item) {
 				const image = String((item && item.adImage) || '').trim()
-				if (!image || image.startsWith('/static/') || image.startsWith('http')) return image
-				return this.host + image
+				return this.mediaUrl(image)
 			},
 			onHotCitySwiperChange(event) {
 				this.citySwiperIndex = Number(event && event.detail && event.detail.current) || 0
@@ -814,7 +834,7 @@
 			},
 			goClassify(categoryName) {
 				const navList = (uni.getStorageSync('cls') || []).filter(v => v.parentId == 0)
-				const matched = navList.find(v => v.categoryName === categoryName)
+				const matched = navList.find(v => String(v.categoryName || '').trim().replace('云野好物', '云南好物') === categoryName)
 					|| (categoryName === '聚会活动' ? navList.find(v => v.linkType === 'activity') : null)
 				if (matched && matched.categoryId) {
 					uni.setStorageSync('currentCls', matched.categoryId)

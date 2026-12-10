@@ -1,73 +1,40 @@
-.head-banner{
-	overflow: hidden;
-	margin: 20rpx;
-	image{
-		width: 100%;
-	}
-}
-.reject-tip {
-	display: flex;
-	align-items: flex-start;
-	margin: 0 24rpx 16rpx;
-	padding: 20rpx 24rpx;
-	background: #fff8f0;
-	border-radius: 12rpx;
-	border: 1rpx solid #ffe4cc;
+$accent: #701018;
+$ink: #261c1b;
+$muted: #71665b;
+$page: #EFEBDF;
 
-	text {
-		flex: 1;
-		margin-left: 12rpx;
-		font-size: 26rpx;
-		color: #ff6b00;
-		line-height: 1.6;
-	}
-}
-.apply{
-	margin: 24rpx;
-	margin-top: 50rpx;
-	.title{
-		text-align: center;
-		font-size: 32rpx;
-		line-height: 2;
-		margin-top: 20rpx;
-		text{
-			color: #C30D24;
-		}
-	}
-	.form-box{
-		background: #fff;
-		margin: 30rpx 0;
-		padding: 12rpx;
-		box-shadow: 0 0 7rpx #b4b4b4;
-		border-radius: 16rpx;
-		overflow: hidden;
-		.u-form-item{
-			padding: 12rpx 24rpx !important;
-		}
-		.u-form-item--left {
-			.u-form-item--left__content{
-				font-size: 30rpx;
-				color: #666;
-				font-weight: 500;
-			}
-		}
-		.u-form-item--right{
-			.u-form-item--right__content{
-				font-size: 32rpx;
-				color: #000;
-				font-weight: 600;
-			}
-		}
-	}
-	.tips{
-		.article{
-			color: royalblue;
-		}
-	}
-}
-.submit{
-	margin: 50rpx 24rpx;
-}
-.status-box{
-	padding: 120rpx 24rpx;
-}
+.talent-join-page { min-height: 100vh; padding: 24rpx 28rpx calc(32rpx + env(safe-area-inset-bottom)); box-sizing: border-box; background: $page; color: $ink; }
+.join-hero { position: relative; width: 100%; height: 462rpx; overflow: hidden; border-radius: 24rpx; background: #f3ede0; }
+.hero-image { display: block; width: 100%; height: 100%; }
+.hero-copy { position: absolute; top: 52rpx; left: 30rpx; max-width: 48%; }
+.hero-title { color: $accent; font-size: 38rpx; line-height: 1.5; font-weight: 700; letter-spacing: -1rpx; }
+.hero-description { margin-top: 16rpx; color: #593c32; font-size: 26rpx; line-height: 1.7; }
+.hero-description text { display: block; }
+.role-intro { display: flex; padding: 32rpx 16rpx; }
+.role-item { flex: 1; min-width: 0; }
+.role-item + .role-item { padding-left: 34rpx; border-left: 1rpx solid #d4c6b7; }
+.role-title, .role-description, .join-note, .term, .terms-version { display: block; }
+.role-title { font-size: 32rpx; line-height: 1.4; font-weight: 700; color: $accent; }
+.role-description { margin-top: 10rpx; color: $muted; font-size: 26rpx; line-height: 1.5; }
+.join-card { padding: 30rpx; border: 1rpx solid #e4dccf; border-radius: 24rpx; background: #ffffff; }
+.card-title { margin-bottom: 26rpx; font-size: 34rpx; line-height: 1.5; font-weight: 700; }
+.form-field { display: block; box-sizing: border-box; padding: 16rpx 22rpx; margin-bottom: 20rpx; border: 1rpx solid #d7cbbd; border-radius: 16rpx; background: #fff; }
+.form-label { display: block; color: $ink; font-size: 28rpx; line-height: 1.5; }
+.join-input { margin-top: 8rpx; height: 54rpx; line-height: 54rpx; font-size: 28rpx; color: $ink; }
+.input-placeholder { color: #958b80; font-size: 28rpx; }
+.terms-toggle { display: flex; align-items: center; justify-content: space-between; min-height: 90rpx; margin-top: 4rpx; border-bottom: 1rpx solid #eee6dc; font-size: 28rpx; color: $ink; }
+.terms-toggle-label { display: flex; align-items: center; gap: 12rpx; color: $accent; font-size: 26rpx; }
+.terms-content { padding: 22rpx 0 8rpx; }
+.term, .join-note { font-size: 28rpx; line-height: 1.8; color: $muted; }
+.term { margin-bottom: 18rpx; }
+.terms-version { margin-top: 12rpx; font-size: 24rpx; color: #887970; }
+.agreement-row { display: flex; align-items: flex-start; gap: 14rpx; margin: 24rpx 0 28rpx; font-size: 25rpx; line-height: 1.7; color: $muted; }
+.agreement-copy { flex: 1; min-width: 0; }
+.policy-link { color: $accent; }
+.consent-check { flex-shrink: 0; width: 32rpx; height: 32rpx; margin-top: 5rpx; border: 2rpx solid #aa9986; border-radius: 6rpx; display: flex; align-items: center; justify-content: center; }
+.consent-check.is-checked { background: $accent; border-color: $accent; }
+.join-error { margin: 20rpx 0; font-size: 26rpx; color: #a52130; line-height: 1.6; }
+.primary-button { width: 100%; margin: 0; padding: 0 12rpx; border-radius: 16rpx; color: #fff; background: $accent; font-size: 30rpx; font-weight: 700; line-height: 96rpx; }
+.primary-button::after { border: none; }
+.primary-button[disabled] { color: #fff; background: #a68887; }
+.approved-card .primary-button { margin-top: 28rpx; }

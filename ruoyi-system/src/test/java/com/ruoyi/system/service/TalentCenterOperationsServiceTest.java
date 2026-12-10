@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collections;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,6 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -59,11 +62,13 @@ class TalentCenterOperationsServiceTest
         mapper = mock(TalentCenterOperationsMapper.class);
         resourceMapper = mock(TalentCenterResourceMapper.class);
         redisCache = mock(RedisCache.class);
-        service = new TalentCenterOperationsService(mapper, resourceMapper, redisCache);
+        TalentCenterTestViewService testView = mock(TalentCenterTestViewService.class);
+        when(testView.activeConsultantId(any())).thenReturn(null);
+        service = new TalentCenterOperationsService(mapper, resourceMapper, redisCache, testView);
         when(redisCache.setCacheObjectIfAbsent(anyString(), eq("used"), eq(24L), any())).thenReturn(true);
         when(mapper.selectCustomerStatuses()).thenReturn(Collections.singletonList("已成交"));
         when(mapper.selectCustomers(any(), any(), eq(false))).thenReturn(Collections.emptyList());
-        when(mapper.selectOrders(any(), eq(false))).thenReturn(Collections.emptyList());
+        when(mapper.selectOrders(any(), any(), eq(false))).thenReturn(Collections.emptyList());
         when(mapper.selectSettlements(any(), any(), eq(false))).thenReturn(Collections.emptyList());
     }
 
@@ -77,7 +82,7 @@ class TalentCenterOperationsServiceTest
 
         assertEquals("self", result.get("scope"));
         verify(mapper).selectCustomers(101L, 501L, false);
-        verify(mapper).selectOrders(101L, false);
+        verify(mapper).selectOrders(101L, 501L, false);
         verify(mapper).selectSettlements(101L, 501L, false);
     }
 
@@ -86,16 +91,43 @@ class TalentCenterOperationsServiceTest
     {
         bind("talent-user", 101L, Collections.emptySet());
         when(mapper.selectConsultantId(101L)).thenReturn(501L);
+        when(mapper.selectSharedCommissionCount(any())).thenReturn(2L);
         when(mapper.selectCommissionPeople(any())).thenReturn(Collections.emptyList());
         when(mapper.selectCommissionRecords(any())).thenReturn(Collections.emptyList());
-        Map<String, Object> result = service.commissions("talent-user", "self", "all", "first");
+        Map<String, Object> result = service.commissions("talent-user", "self", "all", "first", null);
         assertEquals("self", result.get("scope"));
+        assertTrue(result.get("sourceNote").toString().contains("2 条共同服务记录"));
         ArgumentCaptor<Map> filters = ArgumentCaptor.forClass(Map.class);
         verify(mapper).selectCommissionRecords(filters.capture());
         assertEquals(false, filters.getValue().get("admin"));
         assertEquals(501L, filters.getValue().get("consultantId"));
         assertEquals(403, assertThrows(TalentCenterApiException.class,
-                () -> service.commissions("talent-user", "self", "502", "first")).getHttpStatus());
+                () -> service.commissions("talent-user", "self", "502", "first", null)).getHttpStatus());
+    }
+
+    @Test
+    void customerOrderCountsDistinguishVerifiedZeroFromUnknownAndDeduplicate()
+    {
+        bind("talent-user", 101L, Collections.emptySet());
+        when(mapper.selectConsultantId(101L)).thenReturn(501L);
+        List<Map<String, Object>> customers = new ArrayList<>();
+        for (int id = 1; id <= 3; id++)
+        {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("sourceRecordId", "customer:" + id); row.put("orderCount", null); customers.add(row);
+        }
+        when(mapper.selectCustomers(101L, 501L, false)).thenReturn(customers);
+        Map<String, Object> linked = new LinkedHashMap<>(), zero = new LinkedHashMap<>();
+        linked.put("customerId", "customer:1"); linked.put("orderId", "order:139");
+        zero.put("customerId", "customer:2"); zero.put("orderId", null);
+        when(mapper.selectCustomerOrderLinks(101L, 501L, false)).thenReturn(Arrays.asList(linked, linked, zero));
+        service.snapshot("talent-user", "self");
+        assertEquals(1, customers.get(0).get("orderCount"));
+        assertEquals(Collections.singletonList("order:139"), customers.get(0).get("linkedOrderIds"));
+        assertEquals(0, customers.get(1).get("orderCount"));
+        assertEquals(Collections.emptyList(), customers.get(1).get("linkedOrderIds"));
+        assertEquals(null, customers.get(2).get("orderCount"));
+        assertTrue(!customers.get(2).containsKey("linkedOrderIds"));
     }
 
     @Test
@@ -109,17 +141,35 @@ class TalentCenterOperationsServiceTest
         }
         when(mapper.selectCommissionPeople(any())).thenReturn(Collections.emptyList());
         when(mapper.selectCommissionRecords(any())).thenReturn(rows);
-        Map<String, Object> result = service.commissions("talent-admin", "admin", "unassigned", "first");
+        Map<String, Object> result = service.commissions("talent-admin", "admin", "unassigned", "first", null);
         assertEquals("admin", result.get("scope"));
         assertEquals("51", result.get("nextCursor"));
         assertEquals(50, ((List<?>) result.get("records")).size());
     }
 
     @Test
+    void commissionMonthScopesTotalsAndRecordsAndRejectsInvalidMonths()
+    {
+        bind("talent-user", 101L, Collections.emptySet());
+        when(mapper.selectConsultantId(101L)).thenReturn(501L);
+        when(mapper.selectCommissionRecords(any())).thenReturn(Collections.emptyList());
+        service.commissions("talent-user", "self", "all", "first", "2026-12");
+        ArgumentCaptor<Map> filters = ArgumentCaptor.forClass(Map.class);
+        verify(mapper).selectCommissionSummary(filters.capture());
+        assertEquals("2026-12-01", filters.getValue().get("monthStart"));
+        assertEquals("2027-01-01", filters.getValue().get("monthEnd"));
+        assertEquals(501L, filters.getValue().get("consultantId"));
+        verify(mapper).selectCommissionRecords(filters.getValue());
+        for (String month : Arrays.asList("2026-00", "2026-13", "2026-9", "all", "2026-09' OR 1=1"))
+            assertEquals(400, assertThrows(TalentCenterApiException.class,
+                () -> service.commissions("talent-user", "self", "all", "first", month)).getHttpStatus());
+    }
+
+    @Test
     void unmappedActorCannotReadCommissionRows()
     {
         assertEquals(403, assertThrows(TalentCenterApiException.class,
-                () -> service.commissions("unknown", "self", "all", "first")).getHttpStatus());
+                () -> service.commissions("unknown", "self", "all", "first", null)).getHttpStatus());
         verify(mapper, never()).selectCommissionRecords(any());
     }
 
@@ -129,7 +179,7 @@ class TalentCenterOperationsServiceTest
         bind("talent-admin", 1L, setOf("*:*:*"));
         when(mapper.selectConsultantId(1L)).thenReturn(null);
         when(mapper.selectCustomers(1L, null, true)).thenReturn(Collections.emptyList());
-        when(mapper.selectOrders(1L, true)).thenReturn(Collections.emptyList());
+        when(mapper.selectOrders(1L, null, true)).thenReturn(Collections.emptyList());
         when(mapper.selectSettlements(1L, null, true)).thenReturn(Collections.emptyList());
 
         Map<String, Object> result = service.snapshot("talent-admin", "admin");
@@ -228,7 +278,7 @@ class TalentCenterOperationsServiceTest
         bind("talent-admin", 101L, Collections.emptySet());
         when(mapper.selectConsultantId(101L)).thenReturn(501L);
         when(mapper.selectCustomers(101L, 501L, true)).thenReturn(Collections.emptyList());
-        when(mapper.selectOrders(101L, true)).thenReturn(Collections.emptyList());
+        when(mapper.selectOrders(101L, 501L, true)).thenReturn(Collections.emptyList());
         when(mapper.selectSettlements(101L, 501L, true)).thenReturn(Collections.emptyList());
 
         Map<String, Object> result = service.snapshot("talent-admin", "admin");
@@ -254,6 +304,20 @@ class TalentCenterOperationsServiceTest
         SysUser actor = new SysUser();
         actor.setUserId(userId);
         when(resourceMapper.selectEnabledActorByActorId(actorId)).thenReturn(actor);
+    }
+
+    @Test
+    void travelProgressCannotBeUsedToFakeRefundsOrReverseFulfilment()
+    {
+        bind("talent-admin", 1L, Collections.emptySet());
+        when(mapper.updateOrderStatus(anyLong(), anyLong(), anyBoolean(), anyString(), anyString())).thenReturn(1);
+        assertEquals(400, assertThrows(TalentCenterApiException.class,
+            () -> service.update("talent-admin", "admin", "travel", "orders", "order:7",
+                request("已确认", "已退款"), "idem-refund-0001")).getHttpStatus());
+        assertEquals(400, assertThrows(TalentCenterApiException.class,
+            () -> service.update("talent-admin", "admin", "travel", "orders", "order:7",
+                request("已离店", "已入住"), "idem-reverse-0001")).getHttpStatus());
+        verify(mapper, never()).updateOrderStatus(anyLong(), anyLong(), anyBoolean(), anyString(), anyString());
     }
 
     private TalentCenterOperationUpdateRequest request(String expectedStatus, String status)

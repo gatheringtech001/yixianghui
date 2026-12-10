@@ -1,5 +1,5 @@
 <template>
-	<view class="page_container">
+	<view :class="displayModeClass" class="page_container">
 	<u-navbar
 		class="weapp-nav-box detail-nav"
 		:is-back="true"
@@ -20,9 +20,9 @@
 		scroll-with-animation
 	>
 		<!-- 轮播图 -->
-		<swiper class="banner_swiper" indicator-dots="true" autoplay="true" interval="5000" duration="500">
+		<swiper class="banner_swiper" indicator-dots="true" :autoplay="!isSeniorMode" interval="5000" duration="500">
 			<swiper-item v-for="(item, index) in bannerImages" :key="index">
-				<image :src="host + item" mode="aspectFill" class="banner-image"></image>
+				<image :src="resolveCoverUrl(item)" mode="aspectFill" class="banner-image" @tap.stop="previewDetailImages(item, bannerImages)"></image>
 			</swiper-item>
 		</swiper>
 		<view class="page_body_view">
@@ -35,8 +35,9 @@
 					<view
 						class="btn-collect"
 						:class="{ collected: !!collectId }"
+						:aria-label="collectId ? '取消收藏' : '收藏商品'"
 						@click.stop="toggleCollect"
-					>{{ collectId ? '已收藏' : '收藏' }}</view>
+					><u-icon :name="collectId ? 'heart-fill' : 'heart'" color="#701018" size="32" /><text>{{ collectId ? '已收藏' : '收藏' }}</text></view>
 				</view>
 				<view class="base_desc_view">
 					{{ formatDescText(hotelData.desc) }}
@@ -56,7 +57,7 @@
       <view class="body_sku_view" id="id_skuList">
         <view class="sku_box_view" v-for="(skuGroup, groupIndex) in skuGroupList" :key="groupIndex">
           <view class="sku_info_view">
-            <image :src="resolveCoverUrl(skuGroup.cover)" mode="aspectFill" />
+            <image :src="resolveCoverUrl(skuGroup.cover)" mode="aspectFill" @tap.stop="previewDetailImages(resolveCoverUrl(skuGroup.cover))" />
             <view class="info_text_view">
               <view class="text_title_view">{{skuGroup.title}}</view>
               <view class="text_desc_view">{{ formatDescText(skuGroup.descOne) }}</view>
@@ -64,9 +65,9 @@
             </view>
           </view>
           <view class="sku_option_view" v-if="skuGroup.skuDataList && skuGroup.skuDataList.length > 0">
-            <view class="option_view" :class="skuSelect == groupIndex + '_' + index?'option_select':''"
-                  v-for="(item, index) in skuGroup.skuDataList" :key="index" @click="skuSelect = groupIndex + '_' + index">
-              {{ item.name }}
+            <view class="option_view" :class="item.indices.includes(getSkuSelectIndex(groupIndex)) ? 'option_select':''"
+                  v-for="(item, index) in durationOptions(groupIndex)" :key="index" @click="selectDuration(groupIndex, item)">
+              {{ item.label }}
             </view>
           </view>
           <view class="sku_list_view" v-if="skuGroup.skuDataList && skuGroup.skuDataList.length > 0">
@@ -77,13 +78,12 @@
               </view>
               <view class="item_price_view">
                 <view class="price_view">
-                  <text><text>￥ </text>{{ item.price }}</text> /人/起
+                  <text class="rate_amount">{{ nightlyPrice(item).split('/')[0] }}</text><text class="rate_unit">/{{ nightlyPrice(item).split('/')[1] }}/晚{{ item.isExact ? '' : '起' }}</text>
                 </view>
-                <view class="price_average_view" v-if="item.average">
-                  均￥{{ item.average }}/人/晚起
-                </view>
+                <view class="price_average_view">套餐总价￥{{ item.price }}/{{ item.priceUnit }}{{ item.isExact ? '' : '起' }}</view>
+                <view class="price_average_view" v-if="item.priceLabel">{{ item.priceLabel }}</view>
               </view>
-              <view class="item_button_view" @click="reserveFn(getCurrentSkuData(groupIndex), item, groupIndex)">订</view>
+              <view class="item_button_view" @click="reserveFn(skuGroup.skuDataList[item.skuIndex], item, groupIndex)">订</view>
             </view>
           </view>
           <view class="sku_empty_view" v-else>
@@ -98,7 +98,7 @@
 						{{item.name}}
 					</view>
 					<view class="relateds_content_view">
-						<u-parse :html="item.content" />
+						<u-parse :html="displayRichText(item.content)" :preview="true" />
 					</view>
 					<view class="relateds_button_view" v-if="item.showToggle">
 						<view v-if="item.isExpand" class="button_view" @click="expandFn(item)">
@@ -135,13 +135,13 @@
 	>
 		<view class="popup_view">
 			<view class="popup_header_view">
-				<view class="popup_title_view">选择天数</view>
+				<view class="popup_title_view">选择住宿套餐</view>
 				<view class="popup_tag_view">
-					<view class="tag_view" :class="popupDate.skuSelect == index ? 'tag_select':''"
-						v-for="(item, index) in popupSkuDataList" :key="index" @click="selectDayFn(index)">
-						{{item.name}}
+					<view class="tag_view" :class="!popupDate.customNight && item.indices.includes(popupDate.skuSelect) ? 'tag_select':''"
+						v-for="(item, index) in popupDurationOptions" :key="index" @click="selectDayFn(item.indices[0])">
+						<text class="package_duration">{{item.label}}</text>
 					</view>
-					<view class="tag_customize_view" :class="popupDate.skuSelect == 'customize' ? 'tag_select':''"
+					<view v-if="canCustomizeNights" class="tag_customize_view" :class="popupDate.skuSelect == 'customize' ? 'tag_select':''"
 						@click="selectDayFn('customize')">自选晚数</view>
 				</view>
 				<view class="popup_customize_view" v-if="popupDate.skuSelect == 'customize'">
@@ -150,12 +150,20 @@
 						:input-height="60" @change="onCustomDayChange"></u-number-box>
 					晚
 				</view>
+				<view class="popup_policy_view">{{ selectedTravelPolicyText }}</view>
+				<view class="popup_quote_view" v-if="selectedRatePrice">{{ selectedRatePrice }}/晚 <text>套餐总价￥{{ selectedRateTotal }}</text></view>
+				<view class="popup_policy_view" v-if="popupDate.checkInDate && popupDate.checkOutDate">本次入住：{{ popupDate.checkInDate }}　退房：{{ popupDate.checkOutDate }}</view>
+				<view v-else class="popup_policy_view">请选择入住日期；该时段如无可用日期，请更换套餐。</view>
+				<view v-if="selectionError" style="color: #701018">{{ selectionError }}</view>
 			</view>
 			<!-- 小程序 view 的 overflow 滚动不稳定，用 scroll-view 保证可滚 -->
-			<scroll-view scroll-y="true" class="popup_calendar_view" :show-scrollbar="false">
+			<scroll-view scroll-y="true" class="popup_calendar_view" :show-scrollbar="false" :scroll-top="calendarScrollTop" scroll-with-animation>
 				<Calendar ref="CalendarRef" :is-show="true" :isFixed="false" :price="calendarPriceText"
+					:focusMonthId="calendarFocusId" @monthFocus="onCalendarMonthFocus"
+					:dailyPrices="popupDate.customNight ? null : calendarRateData.prices" :initMonth="calendarRateData.count"
 					:startDate="popupDate.checkInDate" :endDate="popupDate.checkOutDate"
-					:fixedEnd="true" :mode="2" themeColor="#FF7906" @callback="calendarCallBackFn"
+					:betweenStart="calendarStayStart" :betweenEnd="calendarStayEnd"
+					:fixedEnd="true" :mode="2" themeColor="#701018" @callback="calendarCallBackFn"
 					@calendarClick="calendarClickFn" />
 			</scroll-view>
 			<view class="popup_footer_view">
@@ -202,7 +210,7 @@
 		<view class="steps" v-if="customerServiceData.content[1]">
 			<view class="title"><text></text>第二步</view>
 			<view class="content else">
-				<image :src="getAdImageUrl(customerServiceData.content[1].adImage)" mode="widthFix" />
+				<image :src="getAdImageUrl(customerServiceData.content[1].adImage)" mode="widthFix" @tap.stop="previewDetailImages(getAdImageUrl(customerServiceData.content[1].adImage))" />
 			</view>
 		</view>
 		<view class="steps" v-if="!customerServiceData.content.length">
@@ -224,13 +232,17 @@
 	import { goodsCollect, deleteCollect, goodsCollectList } from '@/api/member/index'
 	import { runWithAuth, bindPageAuthPopup } from '@/utils/login'
 	import { prepareRichTextHtml } from '@/utils/richText'
+	import { readTravelPackage, supportsCustomNights, travelPackagePeriodLabel, defaultTravelDates, travelPolicyText, validateTravelSelection } from '@/utils/travelPolicy'
+	import { groupTravelRates, resolveTravelRate, defaultRateSelection, rateCombination, travelRatePrice, buildTravelRateCalendar } from '@/utils/travelRates'
 	import {
 		formatCalendarPrice,
+		travelPriceUnit,
 		resolveCalendarUnitPrice,
 		sanitizeTravelCustomerText
 	} from '@/utils/travelPresentation'
 	import { parseInvitePageOptions } from '@/utils/invite'
 	import sharePageMixin from '@/utils/sharePageMixin'
+		import { previewDetailImages } from '@/utils/detailImagePreview'
 
 	const DEFAULT_SKU_COVER = '/static/home-design/entry-stay.jpg'
 	import {
@@ -262,6 +274,9 @@
 				relatedSelect: '', // 相关介绍选中下标
 				skuDataList: [], // SKU
 				skuSelect: '0_0', // 选中
+				roomQuoteDates: {},
+				calendarFocusId: '',
+				calendarScrollTop: 0,
 				popupDate: {
 					show: false,
 					skuSelect: 0,
@@ -313,6 +328,49 @@
 			this.clearAnchorTimers()
 		},
 		computed: {
+			popupDurationOptions() {
+				return groupTravelRates(this.popupSkuDataList)
+			},
+			selectedDurationOption() {
+				return this.popupDurationOptions.find(o => o.indices.includes(Number(this.popupDate.skuSelect))) || { variants: [] }
+			},
+			calendarRateData() {
+				if (this.popupDate.customNight) return { first: this.formatDate(new Date()), end: '', prices: {}, months: [], count: 6 }
+				return buildTravelRateCalendar(this.selectedDurationOption.variants, this.popupDate.day, this.popupDate.skuSeqNo, this.formatDate(new Date()))
+			},
+			selectedRatePrice() {
+				return !this.selectionError && !this.popupDate.customNight ? travelRatePrice(this.selectedTravelPackage, this.popupDate.skuSeqNo) : ''
+			},
+			selectedRateTotal() {
+				const combo = rateCombination(this.selectedTravelPackage, this.popupDate.skuSeqNo)
+				return combo ? `${combo.price}/${combo.priceUnit}` : ''
+			},
+			calendarStayStart() {
+				return this.calendarRateData.first
+			},
+			calendarStayEnd() {
+				return this.calendarRateData.end
+			},
+			canCustomizeNights() {
+				return supportsCustomNights(this.getPopupSkuGroup())
+			},
+			selectedTravelPackage() {
+				if (this.popupDate.customNight) return {}
+				return this.popupSkuDataList[this.popupDate.skuSelect] || {}
+			},
+			selectedTravelPolicyText() {
+				return travelPolicyText(this.selectedTravelPackage.travelPolicy)
+			},
+			selectionError() {
+				if (this.popupDate.customNight && !this.canCustomizeNights) return '该房型不支持自选晚数'
+				if (!this.popupDate.customNight) {
+					const selected = this.selectedTravelPackage
+					const combination = (selected.combinationList || []).find(item => Number(item.skuSeqNo) === Number(this.popupDate.skuSeqNo))
+					if (!selected.skuId || selected.skuId !== this.popupDate.skuId || Number(selected.day) !== Number(this.popupDate.day)
+						|| !combination || !Number.isFinite(Number(combination.price)) || Number(combination.price) <= 0) return '未匹配到有效套餐，请重新选择'
+				}
+				return validateTravelSelection({ ...this.selectedTravelPackage, nights: this.popupDate.day, ...this.popupDate })
+			},
 			stayDurationLabel() {
 				const nights = Number(this.popupDate.day) || 0
 				return `${nights + 1}天${nights}晚`
@@ -333,7 +391,7 @@
 					total: selected && selected.price,
 					nights: this.popupDate.day
 				})
-				return formatCalendarPrice(unitPrice)
+				return formatCalendarPrice(unitPrice, selected && selected.priceUnit)
 			},
 			popupSkuDataList() {
 				const group = this.skuGroupList[this.popupDate.groupIndex] || this.skuGroupList[0]
@@ -341,6 +399,36 @@
 			}
 		},
 		methods: {
+			onCalendarMonthFocus(top) {
+				this.calendarScrollTop = top + 1
+				this.$nextTick(() => { this.calendarScrollTop = top })
+			},
+			durationOptions(groupIndex) {
+				return groupTravelRates((this.skuGroupList[groupIndex] || {}).skuDataList)
+			},
+			selectDuration(groupIndex, option) {
+				this.skuSelect = `${groupIndex}_${option.indices[0]}`
+				this.roomQuoteDates = { ...this.roomQuoteDates, [groupIndex]: null }
+			},
+			nightlyPrice(combo) {
+				return formatCalendarPrice(resolveCalendarUnitPrice({ average: combo.average, total: combo.price, nights: combo.nights }), combo.priceUnit)
+			},
+			focusCalendarMonth(date) {
+				this.calendarFocusId = ''
+				this.$nextTick(() => { this.calendarFocusId = `travel-month-${date.slice(0, 7)}` })
+			},
+			selectRateForDate(date) {
+				const sku = resolveTravelRate(this.selectedDurationOption.variants, date, this.popupDate.day, this.popupDate.skuSeqNo, this.formatDate(new Date()))
+				if (!sku) return false
+				this.popupDate.skuSelect = this.popupSkuDataList.findIndex(s => s.skuId === sku.skuId)
+				this.popupDate.skuId = sku.skuId
+				this.skuSelect = `${this.popupDate.groupIndex}_${this.popupDate.skuSelect}`
+				this.roomQuoteDates = { ...this.roomQuoteDates, [this.popupDate.groupIndex]: date }
+				return true
+			},
+			previewDetailImages(current, images) {
+				return previewDetailImages.call(this, current, images)
+			},
 			getShareConfig() {
 				const cover = this.bannerImages && this.bannerImages[0]
 				return {
@@ -379,22 +467,6 @@
 			getStickyOffset() {
 				return this.stickyOffset > 0 ? this.stickyOffset : 180
 			},
-			parseStayNights(skudays, skuName, optionValueUnit) {
-				const name = skuName || ''
-				// 名称含周/半月/月时优先按套餐语义（半月必须在「月」之前），避免错误 303 把半月算成约 30 晚
-				if (name.indexOf('半月') !== -1) return 14
-				if (name.indexOf('周') !== -1) return 6
-				if (name.indexOf('月') !== -1) return 29
-				const total = parseInt(skudays) || 0
-				const unit = optionValueUnit || ''
-				if (total > 0) {
-					if (unit.indexOf('晚') !== -1 && unit.indexOf('天') === -1) {
-						return total
-					}
-					return Math.max(total - 1, 0)
-				}
-				return 0
-			},
 			isSkuEnabled(sku) {
 				if (!sku) return false
 				const s = String(sku.status == null ? '' : sku.status).trim()
@@ -407,26 +479,44 @@
 				const end = new Date(checkOut.replace(/-/g, '/'))
 				return Math.round((end - start) / (24 * 3600 * 1000))
 			},
-			applyStayDuration() {
+			applyStayDuration(adjustToPolicy = false) {
 				const nights = Number(this.popupDate.day) || 0
 				if (nights <= 0) return
+				if (adjustToPolicy) {
+					Object.assign(this.popupDate, defaultTravelDates({
+						...this.selectedTravelPackage, nights, checkInDate: this.popupDate.checkInDate,
+						today: this.formatDate(new Date())
+					}))
+					if (!this.popupDate.checkInDate) return
+				}
 				this.$nextTick(() => {
 					const cal = this.$refs.CalendarRef
-					if (!cal) return
 					if (!this.popupDate.checkInDate) {
 						this.popupDate.checkInDate = this.formatDate(new Date())
 					}
 					const startDate = this.popupDate.checkInDate
-					cal.startDates = cal.resetTime(startDate)
 					const end = new Date(startDate.replace(/-/g, '/'))
 					end.setDate(end.getDate() + nights)
 					const checkOut = this.formatDate(end)
-					cal.endDates = cal.resetTime(checkOut)
 					this.popupDate.checkOutDate = checkOut
 					this.calendarEndDate = checkOut
+					if (cal) {
+						cal.startDates = cal.resetTime(startDate)
+						cal.endDates = cal.resetTime(checkOut)
+					}
 				})
 			},
 			initPopupCalendar() {
+				this.selectRateDefaultDates()
+				this.focusCalendarMonth(this.popupDate.checkInDate || this.calendarStayStart)
+			},
+			selectRateDefaultDates() {
+				if (this.popupDate.customNight) { this.applyStayDuration(true); return }
+				const selected = defaultRateSelection(this.selectedDurationOption.variants, this.popupDate.day, this.popupDate.skuSeqNo, this.popupDate.checkInDate, this.formatDate(new Date()))
+				if (!selected) { this.popupDate.checkInDate = ''; this.popupDate.checkOutDate = ''; return }
+				this.selectRateForDate(selected.checkInDate)
+				this.popupDate.checkInDate = selected.checkInDate
+				this.popupDate.checkOutDate = selected.checkOutDate
 				this.applyStayDuration()
 			},
 			setPageScrollHeight() {
@@ -555,7 +645,16 @@
         if (!skuData || !skuData.combinationList) {
           return [];
         }
-        return skuData.combinationList;
+        const group = this.skuGroupList[groupIndex]
+        const family = this.durationOptions(groupIndex).find(o => o.variants.some(s => s.skuId === skuData.skuId))
+        const today = this.formatDate(new Date())
+        const date = this.roomQuoteDates[groupIndex]
+        return skuData.combinationList.map(combo => {
+          const exact = date && resolveTravelRate(family.variants, date, skuData.day, combo.skuSeqNo, today)
+          const candidates = family.variants.filter(s => defaultRateSelection([s], s.day, combo.skuSeqNo, '', today))
+          const selected = exact || candidates.sort((a, b) => Number(rateCombination(a, combo.skuSeqNo).price) - Number(rateCombination(b, combo.skuSeqNo).price))[0] || skuData
+          return { ...rateCombination(selected, combo.skuSeqNo), nights: selected.day, skuIndex: group.skuDataList.findIndex(s => s.skuId === selected.skuId), isExact: !!exact }
+        });
       },
 			 // 为HTML内容中的URL添加host前缀并适配移动端图片展示
 			  addHostPrefixToUrls(content, host) {
@@ -643,16 +742,12 @@
                 if (groupSkuOptions && groupSkuOptions.length > 0) {
                   const skuDataList = groupSkuOptions.map(option => {
                     const groupedBySeqNo = {};
-                    let skudays = '0';
-                    let skudaysUnit = '';
+                    const packagePolicy = readTravelPackage(option);
 
                     if (option.options) {
                       option.options.forEach(item => {
                         if (item.skuSeqNo == 0) {
-                          if (item.optionType == '303' && item.optionValue) {
-                            skudays = item.optionValue;
-                            skudaysUnit = item.optionValueUnit || '';
-                          }
+                          // Public 303 is parsed by readTravelPackage, not as a price combination.
                         } else {
                           const seqNo = item.skuSeqNo;
                           if (!groupedBySeqNo[seqNo]) {
@@ -668,9 +763,11 @@
                       let optionAttrName = '';
                       let optionTotPrice = '';
                       let optionAvgPrice = '';
+                      let optionPriceUnit = '人';
                       items.forEach(item => {
                         if(item.optionType == '302'){
                           optionTotPrice = item.optionValue;
+                          optionPriceUnit = travelPriceUnit(item.optionValueUnit);
                         }
                         if(item.optionType == '301'){
                           optionAvgPrice = item.optionValue;
@@ -680,9 +777,13 @@
                         }
                       });
                       return {
-                        name: optionAttrName || '',
+                        name: (packagePolicy.travelPolicy && packagePolicy.travelPolicy.includedMeals) || optionAttrName || '',
                         price: optionTotPrice || 0,
-                        average: optionAvgPrice || 0,
+                        priceUnit: optionPriceUnit,
+                        priceLabel: optionPriceUnit === '间' && packagePolicy.travelPolicy && packagePolicy.travelPolicy.capacity
+                          ? `含${packagePolicy.travelPolicy.capacity}人/间` : '',
+                        average: optionPriceUnit === '间' && packagePolicy.day > 0
+                          ? Math.round(Number(optionTotPrice) / packagePolicy.day * 100) / 100 : optionAvgPrice || 0,
                         skuSeqNo: parseInt(seqNo) || 0
                       };
                     });
@@ -690,7 +791,10 @@
                     return {
                       skuId: option.skuId,
                       name: option.skuName || '',
-                      day: this.parseStayNights(skudays, option.skuName, skudaysUnit),
+                      popupLabel: packagePolicy.travelPolicy && packagePolicy.day > 0
+                        ? `${packagePolicy.day + 1}天${packagePolicy.day}晚` : option.skuName || '',
+                      popupPeriod: travelPackagePeriodLabel(packagePolicy.travelPolicy),
+                      ...packagePolicy,
                       combinationList: thecombinationList
                     };
                   });
@@ -896,7 +1000,7 @@
           this.popupDate.skuId = group.skuId
           this.popupDate.skuSeqNo = null
           this.popupDate.customNight = true
-          this.applyStayDuration()
+          this.applyStayDuration(true)
           return
         }
         this.popupDate.skuSelect = index
@@ -913,7 +1017,8 @@
               : skuData.combinationList[0].skuSeqNo
           }
         }
-        this.applyStayDuration()
+        this.selectRateDefaultDates()
+        this.focusCalendarMonth(this.popupDate.checkInDate || this.calendarStayStart)
       },
       onCustomDayChange(e) {
         const val = typeof e === 'object' ? e.value : e
@@ -930,6 +1035,7 @@
 			},
 			calendarClickFn(data) {
 				this.popupDate.checkInDate = data.startStr.dateStr
+				if (!this.popupDate.customNight) this.selectRateForDate(this.popupDate.checkInDate)
 				this.applyStayDuration()
 			},
 			// 格式化日期
@@ -948,6 +1054,10 @@
 				}
 			},
 			confirmFn() {
+				if (this.selectionError) {
+					uni.showToast({ icon: 'none', title: this.selectionError })
+					return
+				}
 				if (!this.popupDate.checkInDate || !this.popupDate.checkOutDate) {
 					uni.showToast({
 						icon: 'none',
@@ -982,6 +1092,10 @@
 				}
 				runWithAuth(this, (ok) => {
 					if (!ok) return
+					if (this.selectionError) {
+						uni.showToast({ icon: 'none', title: this.selectionError })
+						return
+					}
 					this.popupDate.show = false
 					const query = [
 						`id=${this.hotelData.id}`,

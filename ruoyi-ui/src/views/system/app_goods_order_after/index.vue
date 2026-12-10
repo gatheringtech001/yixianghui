@@ -1,6 +1,14 @@
 <template>
-  <div class="app-container">
+  <div class="app-container review-operations">
+    <el-tabs v-model="reviewTab" class="review-tabs" @tab-click="handleQuery"><el-tab-pane :label="'待处理' + (pendingTotal == null ? '' : ' · ' + pendingTotal)" name="pending"/><el-tab-pane label="已处理" name="processed"/><el-tab-pane label="退款异常" name="exception"/><el-tab-pane label="全部" name="all"/></el-tabs>
     <el-form :model="queryParams" ref="queryForm" size="small" :inline="true" v-show="showSearch" label-width="100px">
+      <el-form-item label="订单类型" prop="businessType">
+        <el-select v-model="queryParams.businessType" clearable placeholder="全部类型">
+          <el-option label="商品 / 旅居 / 课程" value="2" />
+          <el-option label="活动" value="3" />
+          <el-option label="会员卡" value="1" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="用户ID" prop="userId">
         <el-input
           v-model="queryParams.userId"
@@ -111,111 +119,37 @@
       </el-form-item>
     </el-form>
 
-    <el-row :gutter="10" class="mb8">
-      <el-col :span="1.5">
-        <el-button
-          type="primary"
-          plain
-          icon="el-icon-plus"
-          size="mini"
-          @click="handleAdd"
-          v-hasPermi="['system:app_goods_order_after:add']"
-        >新增</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button
-          type="success"
-          plain
-          icon="el-icon-edit"
-          size="mini"
-          :disabled="single"
-          @click="handleUpdate"
-          v-hasPermi="['system:app_goods_order_after:edit']"
-        >修改</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button
-          type="danger"
-          plain
-          icon="el-icon-delete"
-          size="mini"
-          :disabled="multiple"
-          @click="handleDelete"
-          v-hasPermi="['system:app_goods_order_after:remove']"
-        >删除</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button
-          type="success"
-          plain
-          icon="el-icon-view"
-          size="mini"
-          :disabled="single"
-          @click="handleInfo"
-          v-hasPermi="['system:app_goods_order_after:edit']"
-        >审核</el-button>
-      </el-col>
-      <el-col :span="1.5">
-        <el-button
-          type="warning"
-          plain
-          icon="el-icon-download"
-          size="mini"
-          @click="handleExport"
-          v-hasPermi="['system:app_goods_order_after:export']"
-        >导出</el-button>
-      </el-col>
-      <right-toolbar :showSearch.sync="showSearch" @queryTable="getList"></right-toolbar>
-    </el-row>
+    <el-row :gutter="10" class="mb8"><el-col :span="1.5"><el-button type="warning" plain icon="el-icon-download" size="mini" @click="handleExport" v-hasPermi="['system:app_goods_order_after:export']">导出</el-button></el-col><right-toolbar :showSearch.sync="showSearch" @queryTable="getList"/></el-row>
 
-    <el-table v-loading="loading" :data="app_goods_order_afterList"
-              @selection-change="handleSelectionChange" style="width: 100%;min-width: 400" max-height="400" :fit="true">
-      <el-table-column type="selection" width="55" align="center" fixed="left"/>
-      <el-table-column label="退换id" align="center" prop="afterId" v-if="false"/>
-      <el-table-column label="售后类型" align="center" prop="afterType" :resizable="true">
-        <template slot-scope="scope">
-          <dict-tag :options="dict.type.after_type" :value="scope.row.afterType" />
+    <el-table class="listing-desktop" v-loading="loading" :data="app_goods_order_afterList">
+      <el-table-column label="申请" min-width="250">
+        <template slot-scope="{row}">
+          <strong>{{ row.goodsName || businessLabel(row.businessType) }}</strong>
+          <small class="listing-secondary">{{ row.outOrderNo || '申请 #' + row.afterId }}</small>
+          <order-contact-details v-if="row.contact" :order="row.contact" compact />
         </template>
       </el-table-column>
-      <el-table-column label="用户ID" align="center" prop="userId" v-if="false"/>
-      <el-table-column label="所属订单" align="center" prop="orderId" v-if="false"/>
-      <el-table-column label="退款订单编号" align="center" prop="outOrderNo" min-width="180" show-overflow-tooltip/>
-      <el-table-column label="商品小计金额" align="center" prop="orderMoney" :resizable="true"/>
-      <el-table-column label="商品ID" align="center" prop="goodsId" v-if="false"/>
-      <el-table-column label="商品" align="center" prop="goodsName" min-width="100" show-overflow-tooltip/>
-      <el-table-column label="商品数量" align="center" prop="goodsCount" :resizable="true"/>
-      <el-table-column label="商品售价" align="center" prop="goodsMoney" :resizable="true"/>
-      <el-table-column label="快递金额" align="center" prop="expressMoney" :resizable="true"/>
-      <el-table-column label="退款金额" align="center" prop="refundMoney" :resizable="true"/>
-      <el-table-column label="快递名称" align="center" prop="backExpressName" :resizable="true" show-overflow-tooltip/>
-      <el-table-column label="快递单号" align="center" prop="backExpressNo" :resizable="true" show-overflow-tooltip/>
-      <el-table-column label="重发快递名称" align="center" prop="resendExpressName" :resizable="true" show-overflow-tooltip/>
-      <el-table-column label="重发快递单号" align="center" prop="resendExpressNo" :resizable="true" show-overflow-tooltip/>
-      <el-table-column label="审批意见" align="center" prop="remark" :resizable="true" show-overflow-tooltip/>
-      <el-table-column label="售后状态" align="center" prop="status" :resizable="true"/>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" fixed="right">
-        <template slot-scope="scope">
-          <div class="action-dropdown">
-            <el-dropdown>
-              <el-button type="primary" size="small">
-                操作<i class="el-icon-arrow-down el-icon--right"></i>
-              </el-button>
-              <el-dropdown-menu slot="dropdown">
-                <el-dropdown-item @click.native="handleUpdate(scope.row)"
-                                  icon="el-icon-info"
-                                  v-has-permi="['system:app_goods_order_after:edit']">修改</el-dropdown-item>
-                <el-dropdown-item @click.native="handleDelete(scope.row)"
-                                  icon="el-icon-edit"
-                                  v-hasPermi="['system:app_goods_order_after:remove']">删除</el-dropdown-item>
-                <el-dropdown-item @click.native="handleInfo(scope.row)"
-                                  icon="el-icon-view"
-                                  v-hasPermi="['system:app_goods_order_after:edit']">审核</el-dropdown-item>
-              </el-dropdown-menu>
-            </el-dropdown>
-          </div>
-        </template>
-      </el-table-column>
+      <el-table-column label="类型" width="145"><template slot-scope="{row}">{{ businessLabel(row.businessType) }}</template></el-table-column>
+      <el-table-column label="申请退款" width="115"><template slot-scope="{row}">¥{{ money(row.appRefundMoney == null ? row.goodsMoney : row.appRefundMoney) }}</template></el-table-column>
+      <el-table-column label="状态" width="120"><template slot-scope="{row}"><el-tag :type="statusColor(row.status)" size="small">{{ statusText(row.status) }}</el-tag></template></el-table-column>
+      <el-table-column label="申请顺序" width="100"><template slot-scope="{row}">#{{ row.afterId }}</template></el-table-column>
+      <el-table-column label="操作" width="140" align="right"><template slot-scope="{row}"><el-button :type="String(row.status) === '0' ? 'primary' : 'default'" size="mini" @click="handleInfo(row)" v-hasPermi="['system:app_goods_order_after:query']">{{ canAudit && String(row.status) === '0' ? '处理申请' : '查看详情' }}</el-button></template></el-table-column>
     </el-table>
+    <div v-loading="loading" class="listing-mobile">
+      <article v-for="row in app_goods_order_afterList" :key="row.afterId" class="listing-mobile-card">
+        <div class="listing-mobile-heading">
+          <strong>{{ row.goodsName || businessLabel(row.businessType) }}</strong>
+          <el-tag :type="statusColor(row.status)" size="mini">{{ statusText(row.status) }}</el-tag>
+        </div>
+        <p>{{ row.outOrderNo || '申请 #' + row.afterId }}</p>
+        <order-contact-details v-if="row.contact" :order="row.contact" compact />
+        <p>申请退款 ¥{{ money(row.appRefundMoney == null ? row.goodsMoney : row.appRefundMoney) }} · {{ businessLabel(row.businessType) }}</p>
+        <div class="listing-mobile-actions">
+          <el-button type="primary" size="mini" @click="handleInfo(row)" v-hasPermi="['system:app_goods_order_after:query']">{{ canAudit && String(row.status) === '0' ? '处理申请' : '查看详情' }}</el-button>
+        </div>
+      </article>
+      <el-empty v-if="!loading && !app_goods_order_afterList.length" :description="reviewTab === 'pending' ? '暂无待处理申请' : '暂无记录'"/>
+    </div>
 
     <pagination
       v-show="total>0"
@@ -275,94 +209,93 @@
     </el-dialog>
 
     <!-- 售后信息查看审批 -->
-    <el-dialog :title="'售后审核 - ' + selrow.afterId" :visible.sync="info" width="600px" append-to-body>
+    <el-dialog :title="'售后申请 #' + selrow.afterId" :visible.sync="info" width="min(640px, calc(100vw - 24px))" custom-class="listing-editor refund-review-dialog" append-to-body :close-on-click-modal="false">
+      <div class="review-detail-summary refund-review-summary">
+        <strong>{{ selrow.goodsName || businessLabel(selrow.businessType) }}</strong>
+        <p>申请人账号：{{ selrow.userId ? '用户 #' + selrow.userId : '未记录' }}</p>
+        <order-contact-details :order="selrow" />
+      </div>
       <div class="audit-container">
-        <!-- 基本信息 -->
-        <div class="audit-section">
-          <h3>基本信息</h3>
-          <div class="audit-row">
-            <span class="label">售后类型：</span>
-            <dict-tag :options="dict.type.after_type" :value="selrow.afterType"/>
-          </div>
-          <div class="audit-row">
-            <span class="label">当前状态：</span>
-            <el-tag :type="statusColor(selrow.status)" size="medium">
-              {{ statusText(selrow.status) }}
-            </el-tag>
-          </div>
-        </div>
+        <dl class="refund-review-fields">
+          <dt>原订单</dt><dd>{{ selrow.originalOrderNo || (selrow.orderId ? '#' + selrow.orderId : '未记录') }}</dd>
+          <template v-if="selrow.outOrderNo && selrow.outOrderNo !== selrow.originalOrderNo">
+            <dt>关联单号</dt><dd>{{ selrow.outOrderNo }}</dd>
+          </template>
+          <dt>订单类型</dt><dd>{{ businessLabel(selrow.businessType) }}</dd>
+          <dt>售后类型</dt><dd><dict-tag :options="dict.type.after_type" :value="selrow.afterType"/></dd>
+          <dt>当前状态</dt><dd><el-tag :type="statusColor(selrow.status)" size="small">{{ statusText(selrow.status) }}</el-tag></dd>
+          <dt>申请原因</dt><dd>{{ refundReasonText(selrow) }}</dd>
+          <template v-if="selrow.proofImages && selrow.proofImages.length">
+            <dt>申请凭证</dt>
+            <dd class="refund-review-proofs">
+              <image-preview v-for="image in selrow.proofImages" :key="image" :src="image" :width="56" :height="56" />
+            </dd>
+          </template>
+          <template v-if="selrow.originalPaidAmount != null">
+            <dt>订单实付</dt><dd>¥{{ money(selrow.originalPaidAmount) }}</dd>
+          </template>
+          <template v-if="!selrow.bookingAdjustmentId && selrow.goodsMoney != null">
+            <dt>商品金额</dt><dd>¥{{ money(selrow.goodsMoney) }}</dd>
+          </template>
+          <template v-if="Number(selrow.expressMoney) > 0">
+            <dt>运费</dt><dd>¥{{ money(selrow.expressMoney) }}</dd>
+          </template>
+          <dt>申请退款</dt><dd>{{ selrow.appRefundMoney == null ? '未记录' : '¥' + money(selrow.appRefundMoney) }}</dd>
+          <template v-if="selrow.refundMoney != null && ['1', '5', '6'].includes(String(selrow.status))">
+            <dt>{{ String(selrow.status) === '6' ? '已退金额' : '审批金额' }}</dt><dd>¥{{ money(selrow.refundMoney) }}</dd>
+          </template>
+          <template v-if="selrow.remark && String(selrow.status) !== '0'">
+            <dt>处理意见</dt><dd>{{ selrow.remark }}</dd>
+          </template>
+          <template v-if="selrow.backExpressName || selrow.backExpressNo">
+            <dt>退货物流</dt><dd>{{ [selrow.backExpressName, selrow.backExpressNo].filter(Boolean).join(' · ') }}</dd>
+          </template>
+          <template v-if="selrow.resendExpressName || selrow.resendExpressNo">
+            <dt>补发物流</dt><dd>{{ [selrow.resendExpressName, selrow.resendExpressNo].filter(Boolean).join(' · ') }}</dd>
+          </template>
+        </dl>
 
-        <!-- 金额信息 -->
-        <div class="audit-section">
-          <h3>金额信息</h3>
-          <div class="audit-row">
-            <span class="label">商品金额：</span>
-            <span>{{ '¥' + selrow && selrow.goodsMoney?selrow.goodsMoney.toFixed(2):0 }}</span>
-          </div>
-          <div class="audit-row">
-            <span class="label">退款申请金额：</span>
-            <span class="highlight">{{ '¥' + selrow && selrow.appRefundMoney?selrow.appRefundMoney.toFixed(2):0 }}</span>
-          </div>
-        </div>
-
-        <el-form ref="refundform" :model="refundform" :rules="refundrules" label-width="80px">
+        <el-form v-if="canAudit && String(selrow.status) === '0'" ref="refundform" :model="refundform" :rules="refundrules" label-width="80px">
           <el-form-item label="退款金额" prop="refundMoney">
-            <el-input v-model="refundform.refundMoney" placeholder="请输入退款金额" />
+            <el-input v-model="refundform.refundMoney" :readonly="!!selrow.bookingAdjustmentId" placeholder="请输入退款金额" />
+            <div v-if="selrow.bookingAdjustmentId">按本次申请差价退款。</div>
           </el-form-item>
           <el-form-item label="审批意见" prop="remark">
             <el-input v-model="refundform.remark" type="textarea" placeholder="请输入内容" />
           </el-form-item>
         </el-form>
+        <el-checkbox v-if="canAudit && selrow.afterType === '1' && String(selrow.status) === '0'" v-model="refundform.returnReceived">已收到退货并核验无误</el-checkbox>
 
         <!-- 审核操作 -->
-        <div class="audit-actions" v-if="selrow.status === '0'">
-          <el-button type="success" @click="approveAudit(selrow.afterId)">通过</el-button>
-          <el-button type="danger" @click="rejectAudit(selrow.afterId)">拒绝</el-button>
+        <div class="audit-actions" v-if="canAudit && selrow.status === '0'">
+          <el-button type="success" :disabled="auditBusy" @click="approveAudit(selrow.afterId)">同意并退款 ¥{{ money(refundform.refundMoney) }}</el-button>
+          <el-button type="danger" :disabled="auditBusy" @click="rejectAudit(selrow.afterId)">拒绝</el-button>
+        </div>
+        <div class="audit-actions" v-if="canAudit && (selrow.status === '1' || selrow.status === '5')">
+          <el-button :disabled="auditBusy" @click="recoverRefund('sync')">同步微信退款结果</el-button>
+          <el-button :disabled="auditBusy" @click="recoverRefund('retry')">继续原退款</el-button>
         </div>
       </div>
-      <el-table :data="[selrow]" width="600">
-        <el-table-column label="售后详情" width="550">
-          <template slot-scope="{row}">
-            <!-- 第一行：基础信息 -->
-            <div class="info-line">
-              <el-tag size="mini" effect="plain">{{ row.afterId }}</el-tag>
-              <dict-tag :options="dict.type.after_type" :value="row.afterType"/>
-              <el-tag :type="statusColor(row.status)" size="mini">
-                {{ statusText(row.status) }}
-              </el-tag>
-            </div>
-            <!-- 第二行：订单信息 -->
-            <div class="info-line">
-              <span class="info-label">订单：</span>
-              <span>{{ row.orderId }}</span>
-              <span class="info-label">用户：</span>
-              <span>{{ row.userId }}</span>
-            </div>
-            <!-- 第三行：金额信息 -->
-            <div class="money-line">
-              <span>商品：{{ '¥'+row && row.goodsMoney?row.goodsMoney.toFixed(2):0 }}</span>
-              <span>运费：{{ '¥'+row && row.expressMoney?row.expressMoney.toFixed(2):0 }}</span>
-              <span class="refund-money">退款：{{ '¥'+row && row.refundMoney?row.refundMoney.toFixed(2):0 }}</span>
-            </div>
-            <!-- 第四行：物流信息（条件显示） -->
-            <div class="express-line" v-if="row.backExpressName">
-              <i class="el-icon-truck"></i>
-              <span>{{ row.backExpressName }}：{{ row.backExpressNo }}</span>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
     </el-dialog>
   </div>
 </template>
 <script>
+import OrderContactDetails from '@/components/OrderContactDetails'
+import adminTodoDetail from '@/mixins/adminTodoDetail'
+import { checkPermi } from '@/utils/permission'
+import { reviewQuery, refundReasonText } from '@/utils/listing-operations.mjs'
+import '@/assets/styles/listing-operations.css'
 import { listApp_goods_order_after, getApp_goods_order_after, delApp_goods_order_after, addApp_goods_order_after, updateApp_goods_order_after,approvalApp_goods_order_after } from "@/api/system/app_goods_order_after";
 
 export default {
+  mixins: [adminTodoDetail('afterSale')],
   name: "App_goods_order_after",
+  components: { OrderContactDetails },
   dicts: ['after_type'],
   data() {
     return {
+      reviewRequest: 0,
+      reviewTab: 'pending', pendingTotal: null,
       // 遮罩层
       loading: true,
       // 选中数组
@@ -383,10 +316,12 @@ export default {
       open: false,
       // 售后信息查看审批
       info: false,
+      auditBusy: false,
       //选择行
       selrow: {},
       // 查询参数
       queryParams: {
+        businessType: null,
         pageNum: 1,
         pageSize: 10,
         afterType: null,
@@ -453,25 +388,39 @@ export default {
       },
     };
   },
+  computed: {
+    canAudit() { return checkPermi(['system:app_goods_order_after:edit']) }
+  },
   created() {
     this.getList();
   },
   methods: {
+    refundReasonText,
+    money(value) { const amount = Number(value); return Number.isFinite(amount) ? amount.toFixed(2) : '0.00' },
+    businessLabel(value) { return ({'1':'会员卡','2':'商品 / 旅居 / 课程','3':'活动'})[value] || '商品 / 旅居 / 课程' },
     /** 查询订单商品售后列表 */
     getList() {
+      const requestId = this.reviewRequestId = (this.reviewRequestId || 0) + 1;
+      const tab = this.reviewTab;
       this.loading = true;
-      listApp_goods_order_after(this.queryParams).then(response => {
+      listApp_goods_order_after({ ...reviewQuery(this.queryParams, tab), includeContacts: true }).then(response => {
+        if (requestId !== this.reviewRequestId) return;
         this.app_goods_order_afterList = response.rows;
         this.total = response.total;
-        this.loading = false;
-      });
+        if (tab === 'pending') this.pendingTotal = response.total
+      }).catch(() => {
+        if (requestId === this.reviewRequestId) { this.app_goods_order_afterList = []; this.total = 0 }
+      }).finally(() => { if (requestId === this.reviewRequestId) this.loading = false });
+      if (this.reviewTab !== 'pending') {
+        listApp_goods_order_after(reviewQuery({ ...this.queryParams, pageNum: 1, pageSize: 1 }, 'pending')).then(response => { this.pendingTotal = response.total })
+      }
     },
     statusColor(status) {
-      const map = { '0': 'danger', '1': 'success', '2': 'warning', '6': 'info' }
+      const map = { '0': 'warning', '1': 'primary', '2': 'info', '5': 'danger', '6': 'success' }
       return map[status] || 'info'
     },
     statusText(status) {
-      const map = { '0': '待审核', '1': '已同意退款', '2': '已拒绝', '6': '退款完成' }
+      const map = { '0': '待审核', '1': '已同意退款', '2': '已拒绝', '5': '退款异常', '6': '退款完成' }
       return map[status] || status
     },
     // 取消按钮
@@ -525,25 +474,35 @@ export default {
       this.title = "添加订单商品售后";
     },
     /** 审核按钮操作 */
-    handleInfo(row) {
-      this.selrow = row
-      console.log(row)
+    openTodoDetail(id) { return this.handleInfo({ afterId: id }) },
+    async handleInfo(row) {
+      const afterId = row && row.afterId || this.ids[0]
+      if (!afterId) return
+      const request = ++this.reviewRequest
+      const detail = (await getApp_goods_order_after(afterId)).data
+      if (!detail || !detail.afterId || request !== this.reviewRequest || this.$route.path !== '/order/app_goods_order_after') return
+      this.selrow = { ...detail, goodsName: detail.goodsName || (row && row.goodsName) }
+      row = this.selrow
       this.refundform = {
         refundMoney: row.appRefundMoney != null ? row.appRefundMoney : (row.refundMoney != null ? row.refundMoney : row.goodsMoney),
-        remark: ''
+        remark: '', returnReceived: false
       }
-      this.info = true // 确保info变量已定义在data中
+      this.info = true
+      this.recordTodoSeen(afterId)
     },
     /** 通过审核 */
     approveAudit(afterId) {
-      this.$modal.confirm('确认通过该售后申请？').then(() => {
+      if (this.auditBusy) return
+      this.$modal.confirm(`将向原支付渠道发起 ¥${this.money(this.refundform.refundMoney)} 退款，确认执行？`, '确认退款', { confirmButtonText: '确认退款', cancelButtonText: '取消', type: 'warning' }).then(() => {
         this.$refs["refundform"].validate().then(validated => {
           if (!validated) return
+          this.auditBusy = true
           approvalApp_goods_order_after({
             afterId: afterId,
             status: '1',
             refundMoney: this.refundform.refundMoney,
             remark: this.refundform.remark,
+            returnReceived: this.refundform.returnReceived,
             outOrderNo: this.selrow.outOrderNo,
             orderMoney: this.selrow.orderMoney || this.selrow.goodsMoney,
             orderId: this.selrow.orderId
@@ -551,21 +510,24 @@ export default {
             this.$modal.msgSuccess((response && response.msg) || "审核通过，已发起微信退款")
             this.info = false
             this.getList()
+            this.$store.dispatch('adminTodos/refresh')
           }).catch(err => {
             const msg = (err && (err.msg || err.message)) || '退款失败'
             this.$modal.msgError(msg)
             this.getList()
-          })
+          }).finally(() => { this.auditBusy = false })
         })
       }).catch(() => {})
     },
     /** 拒绝审核 */
     rejectAudit(afterId) {
+      if (this.auditBusy) return
       this.$modal.confirm('确认拒绝该售后申请？').then(() => {
         if(this.refundform.remark=='' || this.refundform.remark==undefined){
           this.$modal.msgError("请输入审批意见")
           return
         }
+        this.auditBusy = true
         approvalApp_goods_order_after({
           afterId: afterId,
           status: '2',
@@ -576,11 +538,23 @@ export default {
           this.$modal.msgSuccess("已拒绝")
           this.info = false
           this.getList()
+          this.$store.dispatch('adminTodos/refresh')
         }).catch(err => {
           const msg = (err && (err.msg || err.message)) || '操作失败'
           this.$modal.msgError(msg)
-        })
+        }).finally(() => { this.auditBusy = false })
       }).catch(() => {})
+    },
+    async recoverRefund(refundAction) {
+      if (this.auditBusy) return
+      try {
+        await this.$modal.confirm(refundAction === 'sync' ? '查询微信并同步原退款结果？' : '仅继续已批准的原退款单号，不新建退款。确认继续？')
+        this.auditBusy = true
+        const response = await approvalApp_goods_order_after({ afterId: this.selrow.afterId, refundAction, remark: this.refundform.remark || '管理员核对原退款结果' })
+        this.$modal.msgSuccess(response.msg || '退款结果已同步')
+        await this.handleInfo(this.selrow); this.getList()
+      } catch (error) { if (error !== 'cancel' && error !== 'close' && error && error.message) this.$modal.msgError(error.message) }
+      finally { this.auditBusy = false }
     },
     /** 修改按钮操作 */
     handleUpdate(row) {
@@ -625,44 +599,17 @@ export default {
     /** 导出按钮操作 */
     handleExport() {
       this.download('system/app_goods_order_after/export', {
-        ...this.queryParams
+        ...reviewQuery(this.queryParams, this.reviewTab)
       }, `app_goods_order_after_${new Date().getTime()}.xlsx`)
     }
   }
 };
 </script>
-<style>
-.info-line {
-  display: flex;
-  align-items: center;
-  margin-bottom: 6px;
-}
-.info-line > * {
-  margin-right: 8px;
-}
-.info-label {
-  color: #909399;
-  margin-left: 8px;
-}
-.money-line {
-  color: #666;
-  margin-bottom: 6px;
-}
-.money-line > span {
-  margin-right: 12px;
-}
-.refund-money {
-  color: #F56C6C;
-  font-weight: bold;
-}
-.express-line {
-  font-size: 12px;
-  color: #666;
-  display: flex;
-  align-items: center;
-}
-.express-line i {
-  margin-right: 5px;
-  color: #409EFF;
-}
+<style scoped>
+.refund-review-summary { overflow-wrap: anywhere; }
+.refund-review-summary p { margin: 4px 0 8px; }
+.refund-review-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; align-items: baseline; margin: 0 0 16px; }
+.refund-review-fields dt { color: #606266; }
+.refund-review-proofs { display: flex; flex-wrap: wrap; gap: 8px; }
+.refund-review-fields dd { margin: 0; color: #303133; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

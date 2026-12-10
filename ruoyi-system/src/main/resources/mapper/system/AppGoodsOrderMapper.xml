@@ -13,6 +13,8 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="orderNo"    column="order_no"    />
         <result property="goodsName" column="goods_name" />
         <result property="goodsType" column="goods_type" />
+        <result property="categoryId" column="category_id" />
+        <result property="categoryName" column="category_name" />
         <result property="orderOrigin" column="order_origin" />
         <result property="feishuRecordId" column="feishu_record_id" />
         <result property="feishuOrderNo" column="feishu_order_no" />
@@ -61,6 +63,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="interCount" column="inter_count" />
     </resultMap>
 
+    <resultMap id="AdminOrderListResult" type="com.ruoyi.system.domain.AdminOrderListRow" extends="AppGoodsOrderResult">
+        <result property="orderSource" column="order_source" />
+    </resultMap>
+
     <sql id="selectAppGoodsOrderVo">
         select order_id, user_id, goods_id, dept_id, address_id, order_no, order_origin, feishu_record_id, feishu_order_no, channel, travel_customer_record_id, travel_base_record_id, travel_base_name, room_type, room_count, traveler_count, service_owner, service_remark, money_total, money_discount, money_payable, money_express, pay_status, pay_money, pay_type, pay_time, goods_count, coupon_got_ids, distribution_channel_code, remark, send_time, send_express_name, send_express_simple, send_express_no, check_num, is_checked, receive_time, is_award, is_comment, is_apply_cancel, is_cash, create_time, update_time, status, travel_status, travel_status_before_refund,
                check_in_date, check_out_date, contact_name, contact_phone from app_goods_order
@@ -81,10 +87,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
                appgoods.is_comment, appgoods.is_apply_cancel,
                appgoods.is_cash, appgoods.create_time, appgoods.update_time, appgoods.status, appgoods.travel_status, appgoods.travel_status_before_refund,
                appgoods.check_in_date, appgoods.check_out_date, appgoods.contact_name, appgoods.contact_phone,
-               dept.dept_name, goods.goods_name, goods.goods_type, orderdetail.inter_count
+               dept.dept_name, goods.goods_name, goods.goods_type, goods.category_id,
+               category.category_name, orderdetail.inter_count
         from app_goods_order appgoods
         LEFT JOIN sys_dept dept on appgoods.dept_id=dept.dept_id
         LEFT JOIN app_goods goods on appgoods.goods_id=goods.goods_id
+        LEFT JOIN app_goods_category category on goods.category_id=category.category_id
         LEFT JOIN (
             select detail.order_id, max(detail.goods_count) as goods_count,
                    max(detail.self_goods_count) as self_goods_count,
@@ -95,14 +103,23 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         ) orderdetail on appgoods.order_id=orderdetail.order_id
     </sql>
 
-    <select id="selectAppGoodsOrderList" parameterType="AppGoodsOrder" resultMap="AppGoodsOrderResult">
-        <include refid="selectAppGoodsOrderRefVo"/>
-        <where>  
+    <sql id="appGoodsOrderListFilters">
+        <where>
             <if test="userId != null "> and appgoods.user_id = #{userId}</if>
             <if test="goodsId != null "> and appgoods.goods_id = #{goodsId}</if>
             <if test="deptId != null "> and appgoods.dept_id = #{deptId}</if>
             <if test="addressId != null "> and appgoods.address_id = #{addressId}</if>
             <if test="orderNo != null  and orderNo != ''"> and appgoods.order_no = #{orderNo}</if>
+            <if test="goodsType != null and goodsType != ''"> and goods.goods_type = #{goodsType}</if>
+            <if test="goodsName != null and goodsName != ''">
+                and (LOCATE(#{goodsName}, goods.goods_name) &gt; 0 OR LOCATE(#{goodsName}, appgoods.travel_base_name) &gt; 0)
+            </if>
+            <if test="categoryId != null">
+                and (goods.category_id = #{categoryId} or goods.category_id in (
+                    select category_id from app_goods_category
+                    where find_in_set(#{categoryId}, parent_ids)
+                ))
+            </if>
             <if test="businessType != null and businessType != ''">
                 <choose>
                     <when test="businessType == 'travel'">
@@ -145,9 +162,80 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
               <if test="checkOutDate != null "> and check_out_date = #{checkOutDate}</if>
                <if test="contactName != null  and contactName != ''"> and contact_name = #{contactName}</if>
                 <if test="contactPhone != null  and contactPhone != ''"> and contact_phone = #{contactPhone}</if>
+            <if test="params != null and params.createdFrom != null and params.createdFrom != ''">
+                and appgoods.create_time &gt;= #{params.createdFrom}
+            </if>
+            <if test="params != null and params.createdThrough != null and params.createdThrough != ''">
+                and appgoods.create_time &lt; DATE_ADD(#{params.createdThrough}, INTERVAL 1 DAY)
+            </if>
             <if test="params != null and params.expireBefore != null"> and appgoods.create_time &lt;= #{params.expireBefore}</if>
         </where>
+    </sql>
+
+    <select id="selectAppGoodsOrderList" parameterType="AppGoodsOrder" resultMap="AppGoodsOrderResult">
+        <include refid="selectAppGoodsOrderRefVo"/>
+        <include refid="appGoodsOrderListFilters"/>
         order by order_id desc
+    </select>
+
+    <!-- Keep these columns aligned to selectAppGoodsOrderRefVo. Explicit collations resolve
+         the old goods and activity tables' different collations in UNION ALL. -->
+    <select id="selectCombinedAdminOrderList" parameterType="AppGoodsOrder" resultMap="AdminOrderListResult">
+        select combined.* from (
+            <if test="params.activityOnly != true">
+                select 'goods' as order_source, goods_rows.* from (
+                    <include refid="selectAppGoodsOrderRefVo"/>
+                    <include refid="appGoodsOrderListFilters"/>
+                ) goods_rows
+                UNION ALL
+            </if>
+            select 'activity' as order_source,
+                   registration.order_id as order_id, registration.user_id as user_id, NULL as goods_id,
+                   activity.dept_id as dept_id, NULL as address_id, registration.order_no COLLATE utf8mb4_general_ci as order_no,
+                   NULL as order_origin, NULL as feishu_record_id, NULL as feishu_order_no,
+                   NULL as channel, NULL as travel_customer_record_id, NULL as travel_base_record_id,
+                   CAST(NULL AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_general_ci as travel_base_name,
+                   CAST(NULL AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_general_ci as room_type, NULL as room_count,
+                   NULL as traveler_count, NULL as service_owner, NULL as service_remark,
+                   NULL as money_total, NULL as money_discount,
+                   registration.money_payable as money_payable, NULL as money_express,
+                   registration.pay_status as pay_status, registration.pay_money as pay_money,
+                   registration.pay_type COLLATE utf8mb4_general_ci as pay_type, registration.pay_time as pay_time,
+                   registration.sign_count as goods_count, NULL as coupon_got_ids,
+                   NULL as distribution_channel_code, registration.remark as remark, NULL as send_time,
+                   NULL as send_express_name, NULL as send_express_simple, NULL as send_express_no,
+                   NULL as check_num, NULL as is_checked, NULL as receive_time, NULL as is_award,
+                   NULL as is_comment, NULL as is_apply_cancel, NULL as is_cash,
+                   registration.create_time as create_time, NULL as update_time,
+                   registration.status as status, NULL as travel_status,
+                   NULL as travel_status_before_refund, NULL as check_in_date, NULL as check_out_date,
+                   registration.sign_name COLLATE utf8mb4_general_ci as contact_name, registration.sign_mobile COLLATE utf8mb4_general_ci as contact_phone,
+                   dept.dept_name as dept_name,
+                   COALESCE(NULLIF(TRIM(activity.activity_name), ''), CONCAT('活动 #', registration.activity_id), '活动报名') COLLATE utf8mb4_general_ci as goods_name,
+                   NULL as goods_type, NULL as category_id, '聚会活动' COLLATE utf8mb4_general_ci as category_name, NULL as inter_count
+            from app_activity_order registration
+            left join app_activity activity on registration.activity_id = activity.activity_id
+            left join sys_dept dept on activity.dept_id = dept.dept_id
+            <where>
+                1 = 1
+                <if test="categoryId != null or
+                          isComment != null or isApplyCancel != null or isCash != null">
+                    and 1 = 0
+                </if>
+                <if test="deptId != null">and activity.dept_id = #{deptId}</if>
+                <if test="orderNo != null and orderNo != ''">and registration.order_no = #{orderNo}</if>
+                <if test="goodsName != null and goodsName != ''">and LOCATE(#{goodsName}, activity.activity_name) &gt; 0</if>
+                <if test="payStatus != null and payStatus != ''">and registration.pay_status = #{payStatus}</if>
+                <if test="status != null and status != ''">and registration.status = #{status}</if>
+                <if test="params.createdFrom != null and params.createdFrom != ''">
+                    and registration.create_time &gt;= #{params.createdFrom}
+                </if>
+                <if test="params.createdThrough != null and params.createdThrough != ''">
+                    and registration.create_time &lt; DATE_ADD(#{params.createdThrough}, INTERVAL 1 DAY)
+                </if>
+            </where>
+        ) combined
+        order by create_time desc, order_source, order_id desc
     </select>
     
     <select id="selectAppGoodsOrderByOrderIdForUpdate" parameterType="Long" resultMap="AppGoodsOrderResult">

@@ -1,12 +1,15 @@
 package com.ruoyi.system.service.impl;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import com.ruoyi.common.constant.CacheConstants;
 import com.ruoyi.common.core.redis.RedisCache;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.spring.SpringUtils;
@@ -21,6 +24,8 @@ import com.ruoyi.system.mapper.AppGoodsSkuOptionMapper;
 import com.ruoyi.system.mapper.AppGoodsEducationExtMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.system.mapper.AppGoodsMapper;
 import com.ruoyi.system.domain.AppGoods;
 import com.ruoyi.system.service.IAppGoodsService;
@@ -55,6 +60,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
     public AppGoods selectAppGoodsByGoodsId(Long goodsId)
     {
         AppGoods retgoods = appGoodsMapper.selectAppGoodsByGoodsId(goodsId);
+        if (retgoods == null) return null;
         AppGoodsRelated querelated = new AppGoodsRelated();
         querelated.setGoodsId(goodsId);
         List<AppGoodsRelated> relatedList = appGoodsRelatedMapper.selectAppGoodsRelatedList(querelated);
@@ -73,7 +79,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
             }
             retgoods.setOptionList(skuList);
         }
-        if (retgoods != null && "education".equals(retgoods.getGoodsType())) {
+        if ("education".equals(retgoods.getGoodsType())) {
             retgoods.setEducationExt(appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsId(goodsId));
         }
         return retgoods;
@@ -106,52 +112,20 @@ public class AppGoodsServiceImpl implements IAppGoodsService
      * @return 结果
      */
     @Override
+    @Transactional
     public int insertAppGoods(AppGoods appGoods)
     {
+        validateNewSkuLinks(appGoods.getOptionList());
+        appGoods.setGoodsId(null);
         appGoods.setCreateTime(DateUtils.getNowDate());
-        appGoodsMapper.insertAppGoods(appGoods);
-        List<AppGoodsSku> skuList = appGoods.getOptionList();
-        List<AppGoodsSkuOption> optionList;
-        Map skuidmap = new HashMap();
-        if(null!=skuList && skuList.size()>0) {
-            if (skuList != null && !skuList.isEmpty()) {
-                skuList.sort((sku1, sku2) -> {
-                    if (sku1.getSkuType() == null) return -1;
-                    if (sku2.getSkuType() == null) return 1;
-                    return sku1.getSkuType().compareTo(sku2.getSkuType());
-                });
-            }
-            for (int i = 0; i < skuList.size(); i++) {
-                AppGoodsSku sku = skuList.get(i);
-                sku.setGoodsId(appGoods.getGoodsId());
-                sku.setSortOrder(i + 1);
-                sku.setCreateTime(DateUtils.getNowDate());
-                if(null!=sku.getTmpParSkuId() && sku.getTmpParSkuId().startsWith("temp_")){
-                    if(skuidmap.containsKey(sku.getTmpParSkuId())){
-                        sku.setParSkuId(skuidmap.get(sku.getTmpParSkuId()).toString());
-                    }
-                }
-                appGoodsSkuMapper.insertAppGoodsSku(sku);
-                if(sku.getTmpSkuId()!=null && sku.getTmpSkuId().startsWith("temp_")){
-                    skuidmap.put(sku.getTmpSkuId(), sku.getSkuId());
-                }
-                optionList = sku.getOptions();
-                if (null != optionList && optionList.size() > 0) {
-                    for (int j = 0; j < optionList.size(); j++) {
-                        AppGoodsSkuOption option = optionList.get(j);
-                        option.setGoodsId(appGoods.getGoodsId());
-                        option.setSkuId(sku.getSkuId());
-                        option.setOptionSort(j + 1);
-                        option.setCreateTime(DateUtils.getNowDate());
-                        appGoodsSkuOptionMapper.insertAppGoodsSkuOption(option);
-                    }
-                }
-            }
-        }
+        int inserted = appGoodsMapper.insertAppGoods(appGoods);
+        if (inserted == 0) return 0;
+        saveSkus(appGoods, true);
         List<AppGoodsRelated> features = appGoods.getFeatures();
         if(null!=features){
             for(int i = 0; i < features.size(); i++){
                 AppGoodsRelated feature = features.get(i);
+                feature.setId(null);
                 feature.setGoodsId(appGoods.getGoodsId());
                 feature.setSortOrder(i+1);
                 feature.setCreateTime(DateUtils.getNowDate());
@@ -159,7 +133,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
             }
         }
         saveEducationExt(appGoods);
-        return 1;
+        return inserted;
     }
 
     /**
@@ -169,75 +143,12 @@ public class AppGoodsServiceImpl implements IAppGoodsService
      * @return 结果
      */
     @Override
+    @Transactional
     public int updateAppGoods(AppGoods appGoods)
     {
         int retint = appGoodsMapper.updateAppGoods(appGoods);
-        List<AppGoodsSku> skuList = appGoods.getOptionList();
-        List<AppGoodsSkuOption> optionList;
-        Map skuidmap = new HashMap();
-        if(null!=skuList && skuList.size()>0) {
-            if (skuList != null && !skuList.isEmpty()) {
-                skuList.sort((sku1, sku2) -> {
-                    if (sku1.getSkuType() == null) return -1;
-                    if (sku2.getSkuType() == null) return 1;
-                    return sku1.getSkuType().compareTo(sku2.getSkuType());
-                });
-            }
-            for (int i = 0; i < skuList.size(); i++) {
-                AppGoodsSku sku = skuList.get(i);
-                if(null!=sku.getSkuId() && sku.getSkuId()>0){
-                    if(null!=sku.getTmpParSkuId() && sku.getTmpParSkuId().startsWith("temp_")){
-                        if(skuidmap.containsKey(sku.getTmpParSkuId())){
-                            sku.setParSkuId(skuidmap.get(sku.getTmpParSkuId()).toString());
-                        }
-                    }
-                    appGoodsSkuMapper.updateAppGoodsSku(sku);
-                    if(sku.getTmpSkuId()!=null && sku.getTmpSkuId().startsWith("temp_")){
-                        skuidmap.put(sku.getTmpSkuId(), sku.getSkuId());
-                    }
-                }else{
-                    sku.setGoodsId(appGoods.getGoodsId());
-                    sku.setSortOrder(i + 1);
-                    sku.setCreateTime(DateUtils.getNowDate());
-                    if(null!=sku.getTmpParSkuId() && sku.getTmpParSkuId().startsWith("temp_")){
-                        if(skuidmap.containsKey(sku.getTmpParSkuId())){
-                            sku.setParSkuId(skuidmap.get(sku.getTmpParSkuId()).toString());
-                        }
-                    }
-                    appGoodsSkuMapper.insertAppGoodsSku(sku);
-                    if(sku.getTmpSkuId()!=null && sku.getTmpSkuId().startsWith("temp_")){
-                        skuidmap.put(sku.getTmpSkuId(), sku.getSkuId());
-                    }
-                    optionList = sku.getOptions();
-                    if (null != optionList && optionList.size() > 0) {
-                        for (int j = 0; j < optionList.size(); j++) {
-                            AppGoodsSkuOption option = optionList.get(j);
-                            option.setGoodsId(appGoods.getGoodsId());
-                            option.setSkuId(sku.getSkuId());
-                            option.setOptionSort(j + 1);
-                            option.setCreateTime(DateUtils.getNowDate());
-                            appGoodsSkuOptionMapper.insertAppGoodsSkuOption(option);
-                        }
-                    }
-                }
-
-                optionList = sku.getOptions();
-                if (null != optionList && optionList.size() > 0) {
-                    for (int j = 0; j < optionList.size(); j++) {
-                        AppGoodsSkuOption option = optionList.get(j);
-                        if(null!=option.getOptionId() && option.getOptionId()>0) {
-                            appGoodsSkuOptionMapper.updateAppGoodsSkuOption(option);
-                        }else{
-                            option.setGoodsId(appGoods.getGoodsId());
-                            option.setSkuId(sku.getSkuId());
-                            option.setOptionSort(j + 1);
-                            option.setCreateTime(DateUtils.getNowDate());
-                            appGoodsSkuOptionMapper.insertAppGoodsSkuOption(option);
-                        }
-                    }
-                }
-            }
-        }
+        saveSkus(appGoods, false);
+        removeTravelSkus(appGoods);
         List<AppGoodsRelated> features = appGoods.getFeatures();
         appGoodsRelatedMapper.deleteByProductId(appGoods.getGoodsId());
         if(null!=features){
@@ -251,6 +162,119 @@ public class AppGoodsServiceImpl implements IAppGoodsService
         }
         saveEducationExt(appGoods);
         return retint;
+    }
+
+    // A POST can only link a child to a new parent in the same request, never to a
+    // persisted ID from the original listing. Validate before inserting the parent goods row.
+    private static void validateNewSkuLinks(List<AppGoodsSku> skus) {
+        if (skus == null) return;
+        Map<String, AppGoodsSku> draftParents = new HashMap<>();
+        for (AppGoodsSku sku : skus) {
+            if (isTemporarySkuId(sku.getTmpSkuId()) && draftParents.put(sku.getTmpSkuId(), sku) != null) {
+                throw new ServiceException("规格临时标识重复，请重新打开商品编辑");
+            }
+            String parentId = sku.getParSkuId();
+            if (StringUtils.isNotEmpty(parentId) && !"0".equals(parentId)) {
+                throw new ServiceException("新增商品的规格不能引用已有商品的规格");
+            }
+        }
+        for (AppGoodsSku sku : skus) {
+            if (!isTemporarySkuId(sku.getTmpParSkuId())) continue;
+            AppGoodsSku parent = draftParents.get(sku.getTmpParSkuId());
+            if (parent == null || isTemporarySkuId(parent.getTmpParSkuId())) {
+                throw new ServiceException("未找到有效的规格父级，请重新选择");
+            }
+        }
+    }
+
+    private void saveSkus(AppGoods goods, boolean insertingGoods) {
+        List<AppGoodsSku> submitted = goods.getOptionList();
+        if (submitted == null || submitted.isEmpty()) return;
+        Long goodsId = goods.getGoodsId();
+        boolean travel = "hotel".equals(goods.getGoodsType());
+        List<AppGoodsSku> skus = new ArrayList<>(submitted);
+        if (travel) {
+            for (int i = 0; i < skus.size(); i++) {
+                if (skus.get(i).getSortOrder() == null) skus.get(i).setSortOrder(i + 1);
+            }
+        } else {
+            skus.sort(Comparator.comparing(AppGoodsSku::getSkuType, Comparator.nullsFirst(Comparator.naturalOrder())));
+        }
+        if (travel || insertingGoods) {
+            // Resolve generated parent IDs first without changing the travel rank used on readback.
+            skus.sort(Comparator.comparing(sku -> isTemporarySkuId(sku.getTmpParSkuId())));
+        }
+        Map<String, Long> newSkuIds = new HashMap<>();
+        for (int i = 0; i < skus.size(); i++) {
+            AppGoodsSku sku = skus.get(i);
+            boolean newSku = insertingGoods || sku.getSkuId() == null || sku.getSkuId() <= 0;
+            if (isTemporarySkuId(sku.getTmpParSkuId())) {
+                Long parentId = newSkuIds.get(sku.getTmpParSkuId());
+                if (parentId != null) {
+                    sku.setParSkuId(parentId.toString());
+                } else if (travel || insertingGoods) {
+                    throw new ServiceException("未找到规格的父级，请重新选择");
+                }
+            }
+            if (newSku) {
+                sku.setSkuId(null);
+                sku.setGoodsId(goodsId);
+                if (!travel) sku.setSortOrder(i + 1);
+                sku.setCreateTime(DateUtils.getNowDate());
+                appGoodsSkuMapper.insertAppGoodsSku(sku);
+            } else {
+                if (travel) {
+                    AppGoodsSku existing = appGoodsSkuMapper.selectAppGoodsSkuBySkuId(sku.getSkuId());
+                    if (existing == null || !goodsId.equals(existing.getGoodsId())) {
+                        throw new ServiceException("规格已变更，请刷新后再试");
+                    }
+                    sku.setGoodsId(goodsId);
+                }
+                appGoodsSkuMapper.updateAppGoodsSku(sku);
+            }
+            if (isTemporarySkuId(sku.getTmpSkuId())) newSkuIds.put(sku.getTmpSkuId(), sku.getSkuId());
+            saveSkuOptions(goodsId, sku, newSku);
+        }
+    }
+
+    private void saveSkuOptions(Long goodsId, AppGoodsSku sku, boolean newSku) {
+        List<AppGoodsSkuOption> options = sku.getOptions();
+        if (options == null) return;
+        for (int i = 0; i < options.size(); i++) {
+            AppGoodsSkuOption option = options.get(i);
+            if (!newSku && option.getOptionId() != null && option.getOptionId() > 0) {
+                appGoodsSkuOptionMapper.updateAppGoodsSkuOption(option);
+            } else {
+                option.setOptionId(null);
+                option.setGoodsId(goodsId);
+                option.setSkuId(sku.getSkuId());
+                option.setOptionSort(i + 1);
+                option.setCreateTime(DateUtils.getNowDate());
+                appGoodsSkuOptionMapper.insertAppGoodsSkuOption(option);
+            }
+        }
+    }
+
+    private static boolean isTemporarySkuId(String id) {
+        return id != null && id.startsWith("temp_");
+    }
+
+    private void removeTravelSkus(AppGoods goods) {
+        if (!"hotel".equals(goods.getGoodsType()) || goods.getRemovedSkuIds() == null) return;
+        Long goodsId = goods.getGoodsId();
+        for (Long skuId : new LinkedHashSet<>(goods.getRemovedSkuIds())) {
+            if (skuId == null || skuId <= 0) continue;
+            AppGoodsSku children = new AppGoodsSku();
+            children.setGoodsId(goodsId);
+            children.setParSkuId(skuId.toString());
+            if (appGoodsSkuMapper.selectAppGoodsSkuList(children).isEmpty()
+                    && appGoodsSkuMapper.deleteUnorderedHotelSku(goodsId, skuId) > 0) {
+                appGoodsSkuOptionMapper.deleteOptionsForSku(goodsId, skuId);
+            } else {
+                // Preserve both the historical order join and any remaining child relationships.
+                appGoodsSkuMapper.retireHotelSku(goodsId, skuId);
+            }
+        }
     }
 
     /**
@@ -289,6 +313,30 @@ public class AppGoodsServiceImpl implements IAppGoodsService
         return appGoods;
     }
 
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public String changeEducationSignup(Long goodsId, boolean ended) {
+        // Lock the parent even when a legacy course has no extension row yet.
+        if (appGoodsMapper.selectEducationGoodsIdForUpdate(goodsId) == null) {
+            throw new ServiceException("未找到课程");
+        }
+        AppGoodsEducationExt previous = appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsId(goodsId);
+        if (previous != null && StringUtils.isNotEmpty(previous.getSignupEnd())) {
+            throw new ServiceException("报名状态由截止日期决定");
+        }
+        boolean alreadyEnded = previous != null && Boolean.TRUE.equals(previous.getSignupClosed());
+        if (alreadyEnded == ended) {
+            throw new ServiceException("报名状态没有变化，请刷新后再试");
+        }
+        appGoodsEducationExtMapper.changeUndatedCourseSignup(goodsId, ended);
+        AppGoodsEducationExt saved = appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsId(goodsId);
+        if (saved == null || StringUtils.isNotEmpty(saved.getSignupEnd())
+                || Boolean.TRUE.equals(saved.getSignupClosed()) != ended) {
+            throw new ServiceException("报名设置已变更，请刷新后再试");
+        }
+        return saved.getSignupPhase();
+    }
+
     private void saveEducationExt(AppGoods appGoods) {
         if (!"education".equals(appGoods.getGoodsType())) {
             return;
@@ -302,6 +350,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
         if (existing != null) {
             appGoodsEducationExtMapper.updateAppGoodsEducationExt(ext);
         } else {
+            ext.setExtId(null);
             appGoodsEducationExtMapper.insertAppGoodsEducationExt(ext);
         }
     }

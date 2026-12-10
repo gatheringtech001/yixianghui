@@ -1,5 +1,32 @@
 # 逸享荟知识库接口
 
+## 完整文档目录
+
+`GET https://gatheringtech.com/knowledge/documents?limit=100&cursor=...`
+
+使用已有查询令牌（Bearer `KNOWLEDGE_API_TOKEN`），只读已完成索引的文档清单，不调用搜索或模型，不按素材是否存在过滤。
+返回 `items`（`id`、`title`、`sourceId`、`sourceType`、`sourceUrl`、`updatedAt`）、完整 `total`、`snapshot` 和 `nextCursor`。
+`limit` 范围 1–200，默认 100；首次省略 cursor，继续请求至 nextCursor 为 null。分页中目录改变返回 409，客户端应重新加载，不能把已收集的部分结果当成完整目录。
+此目录是知识库已索引文档，不等同于业务商品或可售房态。
+
+## 读取已选文档完整正文
+
+`GET https://gatheringtech.com/knowledge/documents?id=<目录中的文档ID>`
+
+沿用查询令牌。仅允许读取目录中存在的精确 ID，从飞书读取完整原文，保持原文顺序；不调用向量搜索、候选排序或摘要模型。
+返回 `complete: true` 和 `document`（`id`、`sourceId`、`sourceType`、`title`、`sourceUrl`、`updatedAt`、`text`）。`updatedAt` 为目录索引时间，正文为本次源站读取结果。
+未授权返回 401，非 GET 返回 405，非法 ID 返回 400，目录中无此文档返回 404；源站失败或正文为空返回 503，不以相似文档或搜索片段替代。
+
+## 完整媒体目录与视觉标签
+
+`GET https://gatheringtech.com/knowledge/documents?type=media&kind=video&limit=200&cursor=...`
+
+沿用查询令牌，返回 `items`、精确 `total` 和 `nextCursor`，不受搜索前十条限制；`kind` 可为 `video`、`image` 或省略。只返回内部可读且未退役、非孤立、未下架的索引。客户端读取所有分页并核对总数；目录数量变化时重新加载。
+
+媒体条目保留 `sourceId`、`sourceUrl`、原始 `media.fileToken` 和 `startSeconds/endSeconds`。已标注条目包含 `media.tags`、`media.visualLabels`（物体、环境、动作、属性、光线、运镜）及 `evidenceVersion`；`visualRole=document` 表示图表/截图等文档图，不应当作实景照片。标签来自已有抽帧观察，覆盖范围受原始采样约束，不推断未观察到的内容。
+
+后台 `enrich-media-tags.mjs --apply --limit=0` 对未标注条目增量处理：先保留原索引与向量备份，校验标签的逐条视觉证据，重建向量，写入后按原ID回读。标签证据存于 `/var/lib/yixianghui-knowledge/visual-tags/`；后续 `media-sync` 会保留来源内容未变化的标注，来源变化时不会复用过期标签。
+
 ## 外部素材索引写入（不上传原文件）
 
 `PUT https://gatheringtech.com/knowledge/assets/{source}/{id}`
@@ -91,13 +118,24 @@ curl --fail-with-body --max-time 80 \
 - `answer`：中文答案，引用标记形如 `[S1]`。
 - `grounded`：`true` 表示模型选择了支持答案的原文；`false` 表示资料不足，此时 `sources` 为空。不是经过独立事实审核的置信度。
 - `sources`：实际引用的来源，含 `id`、`title`、`url`、`quote`（程序从索引直接取出的原文片段，不由模型抄写）、`sourceId`；商品来源还包含 `entityId`、`entityTable`、`productStatus`、`snapshotAt`。
+- `sources[].evidence`：1–4个支持答案的原文片段，每段2–350字符。服务端预先给来源片段编号，模型仅选择编号，程序直接提取原文，拒绝不存在或重复的编号，不让模型抄写证据。正文中的URL查询参数在进入模型和引用输出前移除，原件访问以结构化媒体信息为准。
 - `model`：使用的 Luna 部署名；没有检索候选、不调用模型时可缺省。
 - `retrievedCount`：召回候选数，当前最多 30。
 - `usage.inputTokens`、`usage.outputTokens`：这次 Luna 调用的 token 用量，不包含 embedding 用量；无模型调用时省略。
 
-服务依次执行问题 embedding、Qdrant 混合召回、**一次 Luna 调用完成资料筛选和回答**。问答不会再单独调用 rerank。
-系统校验引用 ID 及答案内的引用标记，直接返回该来源的原文片段；这不能自动证明每句话都正确，重要业务结论仍需核实。
+服务执行问题 embedding、Qdrant 混合召回，再由**一次 Luna 调用完成资料筛选和回答**，不会额外调用独立 rerank。明确编号基地会依据已索引文档目录分别检索，多对象和混合媒体查询按对象/类型均衡合并，最多送入30个候选。单次最多比较4个已识别的编号基地，超过返回400。
+模型从统一的来源列表及编号片段中选择证据，再输出与来源列表下标绑定的段落；回答中的 `[S1]` 等标记由程序生成，不由模型自由拼写。未知下标、无效片段或超出引用预算仍显式失败。公共响应仍为 `answer` 字符串和 `sources` 数组，调用方不需要处理内部段落结构。
+`retrievalCoverage` 返回各对象/媒体类型本次候选数，`exhaustive=false` 表示不是全库盘点，不能用它推断资料或素材的总量。
+对识别出的明确天数/年龄边界，如果相邻条款“以内/以上”或年龄段存在交叠，程序直接并列原文并说明不能确定，`reason=ambiguous_policy_boundary`；不调用模型选择收费或退改标准。宠物政策未检索到时返回 `grounded=false`、`reason=pet_policy_not_retrieved`，不以日常保洁费替代。此类程序回答无Luna用量字段。
+这些校验不能自动证明所有语义推断都正确，重要业务结论仍需核实；源文里的边界及价格冲突没有被自动改写。
+图片、照片、原图或视频查询会按对应 `media.kind` 过滤混合召回，两种媒体同时出现时检索两者。正文中的图片文件名不会作为媒体命中。识别到候选标题中的明确编号基地（如弥勒二号、普洱一号）时，问答仅将对应对象送入模型；比较多个明确基地时保留多个对象。没有合适媒体时明确拒答，不退回普通文档冒充原图。`evidence` 原文提取也不等于语义事实审核，来源中的营销医疗说法不能当成医学结论。
 价格、库存、上下架状态来自同步快照，不能作为实时下单承诺。接口当前为单轮问答，不接收会话历史。
+
+### 重复回归测试
+
+`node --env-file=<私有连接文件> knowledge-service/evaluate.mjs 2 <本地结果.json>`
+
+运行16个固定场景、每场景重复2轮，仅调用读取型问答接口，不写入知识库。覆盖价格、取消政策、原文冲突、已知图片、缺失图片、视频时间段、医疗营销、实时房态、未知基地、指令注入和指代不明的追问。接口没有会话记忆，追问必须补全对象名称；不能从上次请求隐式获取上下文。结果记录答案、引用、耗时和规则检查；规则通过率不是准确率，必须独立对照来源评审。遇429停止，不自动重复计费请求。
 
 ## 仅检索资料
 
@@ -110,7 +148,7 @@ curl --fail-with-body --max-time 80 \
 
 - `400`：问答请求 JSON 或参数无效。
 - `401`：查询令牌缺失或错误。
-- `403`：公网接口使用了 POST 以外的方法。
+- `403`：问答/检索接口使用了 POST 以外的方法，或访问了未开放的操作；素材索引接口仅开放 GET/PUT。
 - `404`：路径不存在；同步管理接口不开放公网。
 - `413`：请求超过公网 64 KiB 限制。
 - `429`：上游配额限流；遵守 `Retry-After` 和 `retryAfterSeconds`，不要立即无限重试。
@@ -123,11 +161,12 @@ curl --fail-with-body --max-time 80 \
 
 ## 图片、视频与 PDF 来源
 
-多媒体索引使用可观察画面描述、OCR 和视频自动转写形成文字向量；不是图像相似度向量。原件仍保存在飞书/MACE，查询使用原有 `/search` 与 `/ask`。
+多媒体索引使用可观察画面描述、OCR 和视频自动转写形成文字向量；不是图像相似度向量。原件保留在各自的数据源，查询使用原有 `/search` 与 `/ask`。
 
 - `/search` 的 `results[].media`、`/ask` 的 `sources[].media` 包含媒体元数据。
 - `media.kind` 为 `image`、`video` 或 `pdf`；`fileToken` 是飞书文件标识，不是访问密钥。
+- 语雀原文视频不上传到飞书。`media.sourceMode` 为 `yuque_article` 时，没有 `fileToken` 或视频文件直链；返回的来源地址是语雀原文，可检索、回原文查看，不支持库内预览或混剪。
 - 视频返回 `startSeconds`、`endSeconds`；当前每 10 秒取关键帧并补片尾，按 30 秒区间索引，可能遗漏短暂画面。自动语音转写可能有识别误差。
 - PDF 返回 `page`。目录素材保留 `folderPath`，不通过相似文件名推断其属于某个基地。
-- `media.url` 是原媒体或飞书文件链接，源站权限与有效期仍适用；`sourceUrl`/`url` 保留可回查的飞书来源。
+- 若提供 `media.url`，它是原媒体或飞书文件链接，源站权限与有效期仍适用；`sourceUrl`/`url` 保留可回查的来源。
 - 首轮回填或源站失败时，已完成的记录可用，但不能据此认为媒体全量已经完成；以同步任务覆盖报告和失败清单为准。

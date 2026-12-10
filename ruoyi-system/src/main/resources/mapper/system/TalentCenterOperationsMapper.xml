@@ -1,12 +1,22 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.system.mapper.TalentCenterOperationsMapper">
+    <select id="selectTestConsultant" resultType="java.util.LinkedHashMap">
+        select consultant_name name, user_id userId from app_consultant
+        where consultant_id = #{id} and status = '01'
+    </select>
     <sql id="commissionScope">
         from app_customer_income i
         left join app_consultant c on c.consultant_id = i.consultant_id
         where (#{admin} = true or (#{consultantId} is not null and i.consultant_id = #{consultantId}))
         <if test="recipientId != null">and c.consultant_id = #{recipientId}</if>
         <if test="unassigned">and c.consultant_id is null</if>
+        and <include refid="commissionMonthScope" />
+    </sql>
+
+    <sql id="commissionMonthScope">
+        (#{month} is null or (#{month} = 'undated' and i.trade_date is null)
+          or (#{monthStart} is not null and i.trade_date &gt;= #{monthStart} and i.trade_date &lt; #{monthEnd}))
     </sql>
 
     <sql id="commissionAmounts">
@@ -22,6 +32,21 @@
     <select id="selectCommissionSummary" resultType="java.util.LinkedHashMap">
         select <include refid="commissionAmounts" />
         <include refid="commissionScope" />
+    </select>
+
+    <select id="selectSharedCommissionCount" resultType="java.lang.Long">
+        select count(*) from app_customer_income i
+        join (
+            select source_record_id from app_feishu_business_relation
+            where binary source_table_id = binary 'tblA33x9gGWM1b51'
+              and binary source_field_id = binary 'fld26vaZVW'
+            group by source_record_id
+            having count(distinct target_business_id) &gt; 1
+               and max(case when target_business_id = #{consultantId} then 1 else 0 end) = 1
+               and sum(case when relation_status = 'resolved' and target_business_table = 'app_consultant'
+                            and target_business_id is not null then 0 else 1 end) = 0
+        ) shared on binary i.income_no = binary concat('FS-', shared.source_record_id)
+        where i.consultant_id is null and <include refid="commissionMonthScope" />
     </select>
 
     <select id="selectCommissionPeople" resultType="java.util.LinkedHashMap">
@@ -48,7 +73,12 @@
     </select>
 
     <select id="selectConsultantId" resultType="java.lang.Long">
-        select consultant_id from app_consultant where user_id = #{userId} and status = '01' limit 1
+        select c.consultant_id from app_consultant c where c.user_id = #{userId} and c.status = '01'
+          and (not exists (select 1 from talent_center_admin_actor a
+                  where a.user_id = #{userId} and a.status = '0' and a.consultant_id is not null)
+               or c.consultant_id = (select a.consultant_id from talent_center_admin_actor a
+                  where a.user_id = #{userId} and a.status = '0'))
+        order by c.consultant_id limit 1
     </select>
 
     <select id="selectCustomers" resultType="java.util.LinkedHashMap">
@@ -57,16 +87,61 @@
                c.acquisition_channel sourceChannel, c.customer_goods preference,
                c.return_visit_remark followUpNote, null orderCount, null totalSpend,
                date_format(coalesce(c.update_time, c.create_time), '%Y-%m-%dT%H:%i:%s.000Z') sourceUpdatedAt,
-               case when c.return_visit is null then null when c.return_visit = 1 then true else false end followUpRequired
+               case when c.return_visit is null then null when c.return_visit = 0 then true else false end followUpRequired
         from app_customer c
         where c.del_flag = '0'
           and (#{admin} = true or (#{consultantId} is not null and c.consultant_id = #{consultantId}))
         order by coalesce(c.update_time, c.create_time) desc, c.customer_id desc
     </select>
 
-    <select id="selectOrders" resultType="java.util.LinkedHashMap">
+    <select id="selectCustomerOrderLinks" resultType="java.util.LinkedHashMap">
+        select distinct concat('customer:', c.customer_id) customerId,
+               concat('order:', o.order_id) orderId
+        from app_customer c
+        join app_customer_feishu_source s on s.customer_id = c.customer_id
+          and binary s.source_table_id = binary 'tblXVuYCto8OOmAz'
+          and s.business_line = 'travel' and s.match_status in ('matched', 'created')
+        join app_travel_customer_profile p on binary p.source_table_id = binary s.source_table_id
+          and binary p.feishu_record_id = binary s.source_record_id
+          and p.canonical_table = 'app_customer' and p.canonical_id = c.customer_id and p.canonical_status = 'linked'
+        left join app_feishu_business_relation r on r.target_business_id = c.customer_id
+          and r.target_business_table = 'app_customer' and r.relation_status = 'resolved'
+          and binary r.target_source_table_id = binary s.source_table_id
+          and binary r.target_source_record_id = binary s.source_record_id
+          and binary r.source_table_id = binary 'tblZWWWFyzY1hAyb'
+          and binary r.source_field_id = binary 'fldioLyM1q'
+        left join app_goods_order o on binary o.feishu_record_id = binary r.source_record_id
+          and <include refid="orderReadScope" />
+        where c.del_flag = '0' and (#{admin} = true or (#{consultantId} is not null and c.consultant_id = #{consultantId}))
+        order by customerId, orderId
+    </select>
+
+    <sql id="orderReadScope">
+        (#{admin} = true or o.service_owner_user_id = #{actorUserId} or exists (
+            select 1 from app_user_inviter i
+            where i.user_id = #{actorUserId} and i.new_user_id = o.user_id and i.status = '1'
+        ) or (#{consultantId} is not null and exists (
+            select 1 from app_feishu_business_relation r
+            join app_consultant c on c.consultant_id = r.target_business_id and c.status = '01'
+            join app_consultant_feishu p on binary p.source_table_id = binary r.target_source_table_id
+              and binary p.feishu_record_id = binary r.target_source_record_id
+              and p.canonical_table = 'app_consultant' and p.canonical_status = 'linked'
+              and p.canonical_id = c.consultant_id
+            join app_feishu_business_user u on binary u.source_table_id = binary r.source_table_id
+              and binary u.source_record_id = binary r.source_record_id
+              and binary u.source_field_id = binary r.source_field_id
+              and binary u.user_name = binary c.consultant_name and coalesce(u.feishu_user_id, '') != ''
+            where binary r.source_table_id = binary 'tblZWWWFyzY1hAyb'
+              and binary r.source_record_id = binary o.feishu_record_id
+              and binary r.source_field_id = binary 'fldXxpzt6w'
+              and r.target_business_table = 'app_consultant' and r.target_business_id = #{consultantId}
+              and r.relation_status = 'resolved' and r.relation_message = 'owner_user_unique_consultant_name'
+        )))
+    </sql>
+
+    <sql id="orderProjection">
         select concat('order:', o.order_id) sourceRecordId,
-               case when g.goods_type in ('hotel', 'travel') then 'travel' else 'eldercare' end businessLine,
+               case when g.goods_type in ('hotel', 'travel') or o.order_origin = 'feishu_history' then 'travel' else 'eldercare' end businessLine,
                coalesce(o.feishu_order_no, o.order_no) code, o.contact_name customerName,
                coalesce(o.travel_base_name, g.goods_name) productName,
                case o.travel_status when '0' then '待确认' when '1' then '已确认' when '2' then '已取消'
@@ -77,10 +152,14 @@
                date_format(o.check_out_date, '%Y-%m-%d') checkOutDate
         from app_goods_order o
         left join app_goods g on g.goods_id = o.goods_id
-        where #{admin} = true or exists (
-            select 1 from app_user_inviter i
-            where i.user_id = #{actorUserId} and i.new_user_id = o.user_id and i.status = '1'
-        )
+        where <include refid="orderReadScope" />
+    </sql>
+    <select id="selectOrder" resultType="java.util.LinkedHashMap">
+        <include refid="orderProjection" />
+        and o.order_id = #{id}
+    </select>
+    <select id="selectOrders" resultType="java.util.LinkedHashMap">
+        <include refid="orderProjection" />
         order by o.order_id desc
         limit 1000
     </select>
@@ -102,10 +181,7 @@
                date_format(o.check_out_date, '%Y-%m-%d') collate utf8mb4_general_ci checkOutDate
         from app_goods_order o left join app_goods g on g.goods_id = o.goods_id
         where (g.goods_type in ('hotel', 'travel') or o.travel_status is not null)
-          and (#{admin} = true or exists (
-              select 1 from app_user_inviter i
-              where i.user_id = #{actorUserId} and i.new_user_id = o.user_id and i.status = '1'
-          ))
+          and <include refid="orderReadScope" />
         union all
         select concat('income:', i.income_id) collate utf8mb4_general_ci sourceRecordId,
                'eldercare' collate utf8mb4_general_ci businessLine,
@@ -145,19 +221,14 @@
     <update id="updateOrderStatus">
         update app_goods_order set travel_status = #{status}, update_time = now()
         where order_id = #{id} and coalesce(travel_status, '') = coalesce(#{expectedStatus}, '')
-          and (#{admin} = true or exists (
-              select 1 from app_user_inviter i
-              where i.user_id = #{actorUserId} and i.new_user_id = app_goods_order.user_id and i.status = '1'
-          ))
+          and (#{admin} = true or service_owner_user_id = #{actorUserId})
+          and (order_origin = 'feishu_history' or pay_status = '1')
     </update>
 
     <update id="updateTravelSettlement">
         update app_goods_order set is_cash = #{settled}, update_time = now()
         where order_id = #{id} and coalesce(is_cash, -1) = coalesce(#{expected}, -1)
-          and (#{admin} = true or exists (
-              select 1 from app_user_inviter i
-              where i.user_id = #{actorUserId} and i.new_user_id = app_goods_order.user_id and i.status = '1'
-          ))
+          and (#{admin} = true or service_owner_user_id = #{actorUserId})
     </update>
 
     <update id="updateEldercareSettlement">

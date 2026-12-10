@@ -98,8 +98,8 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="skuCode != null">sku_code = #{skuCode},</if>
             <if test="parSkuId != null">par_sku_id = #{parSkuId},</if>
             <if test="sortOrder != null">sort_order = #{sortOrder},</if>
-            <if test="validTime != null">valid_time = #{validTime},</if>
-            <if test="invalidTime != null">invalid_time = #{invalidTime},</if>
+            <if test="validTime != null or params.clearValidTime == true">valid_time = #{validTime,jdbcType=TIMESTAMP},</if>
+            <if test="invalidTime != null or params.clearInvalidTime == true">invalid_time = #{invalidTime,jdbcType=TIMESTAMP},</if>
             <if test="stock != null">stock = #{stock},</if>
             <if test="price != null">price = #{price},</if>
             <if test="stockUnit != null">stock_unit = #{stockUnit},</if>
@@ -121,4 +121,16 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <delete id="deleteByGoodsId" parameterType="Long">
         delete from app_goods_sku where goods_id = #{goodsId}
     </delete>
+
+    <delete id="deleteUnorderedHotelSku">
+        delete from app_goods_sku
+        where goods_id = #{goodsId} and sku_id = #{skuId}
+          and not exists (select 1 from app_goods_order_detail d where d.sku_id = #{skuId})
+          and not exists (select 1 from app_goods_order_detail d where d.self_sku_id = #{skuId})
+    </delete>
+
+    <update id="retireHotelSku">
+        update app_goods_sku set status = '0'
+        where goods_id = #{goodsId} and sku_id = #{skuId}
+    </update>
 </mapper>

@@ -1,5 +1,5 @@
 <template>
-	<view class="page_view" :class="{ 'activity-mode': isActivityTab, 'education-mode': isEducationTab }">
+	<view class="page_view" :class="[displayModeClass, { 'activity-mode': isActivityTab, 'education-mode': isEducationTab }]">
 		<u-navbar class="weapp-nav-box service-nav" :class="{ 'activity-mode': isActivityTab }" :is-back="false" :background="{ background: '#ffffff' }" :border-bottom="false">
 			<view class="slot-wrap home-brand">
 				<image v-if="brandLogoDisplay" class="brand-logo" :src="brandLogoDisplay" mode="aspectFit" />
@@ -8,10 +8,11 @@
 		</u-navbar>
 		<view class="head-info">
 			<view class="head-search">
-				<view class="search" @click="searchFn">
+				<view class="search" :aria-disabled="isYunnanPreparing" @click="searchFn">
 					<u-icon name="search" color="#8a8a8a" size="32" />
 					<text class="search-text">{{ searchPlaceholder }}</text>
 				</view>
+				<view class="cart-entry" v-if="isYunnanGoodsTab && !isYunnanPreparing" @click="openCart"><u-icon name="shopping-cart" color="#701018" size="36" /><text>购物车</text></view>
 			</view>
 		</view>
 
@@ -51,11 +52,17 @@
 		</view>
 
 		<view class="page_body_view">
+			<view v-if="isYunnanPreparing" class="yunnan-preparing-mask" @tap.stop @touchmove.stop.prevent>
+				<u-icon name="clock" color="#701018" size="72" />
+				<text>板块正在准备中，敬请期待</text>
+			</view>
+			<block v-else>
 			<scroll-view
 				class="category-rail"
-				scroll-y
+				:scroll-y="!isSeniorMode"
+				:scroll-x="isSeniorMode"
 				:show-scrollbar="false"
-				:style="scrollViewStyle"
+				:style="categoryScrollStyle"
 			>
 				<view
 					class="category-item"
@@ -69,18 +76,26 @@
 			</scroll-view>
 			<scroll-view
 				class="body_goods_view"
+				:key="navbarSelect + ':' + goodsCatrgorySelect + ':' + searchKeyword"
 				scroll-y
+				@scrolltolower="loadMoreCards"
+				lower-threshold="200"
 				:show-scrollbar="false"
-				:style="scrollViewStyle"
+				:style="goodsScrollStyle"
 			>
+				<view v-if="loading && isListEmpty" class="goods_empty_view" aria-live="polite">加载中…</view>
+				<view v-if="contentError" class="content-error" aria-live="polite">
+					<text>{{ contentError }}</text>
+					<button class="retry-button" @click="loadContentList" :disabled="loading">重新加载</button>
+				</view>
 				<block v-if="isEducationTab">
 					<view class="course-hero" v-if="showEducationHero">
 						<text class="eyebrow">张庙街道老年学校 · 2026秋季</text>
 						<view class="hero-title">线下小班课程报名</view>
 						<text class="hero-desc">每门课程每周一次，一学期共10次课。线下授课，小班授课（≤18人）。招满10人开班，2026年9月开课。报名时间为2026年06月23日起至课程开课。</text>
 					</view>
-					<view class="stay-card" v-for="(item, index) in goodsList" :key="index" @click="goodsFn(item)">
-						<image :src="mediaUrl(item.image)" mode="aspectFill" />
+					<view class="stay-card" v-for="item in visibleGoodsList" :key="item.goodsId" @click="goodsFn(item)">
+						<image :src="mediaUrl(item.image)" mode="aspectFill" lazy-load @error="onCatalogImageError(item.image)" />
 						<view class="listing-body">
 							<view class="card-title">{{ item.goodsName }}</view>
 							<view class="meta" v-if="item.summary">{{ item.summary }}</view>
@@ -89,20 +104,21 @@
 							</view>
 							<view class="price-row">
 								<text class="price">{{ currencySymbol }}{{ item.price }}</text>
+								<text class="course-sales" v-if="item.paidSignupCount !== null">已售 {{ item.paidSignupCount }} 人</text>
 								<view class="btn-primary">{{ labels.viewCourse }}</view>
 							</view>
 						</view>
 					</view>
-					<view class="goods_empty_view" v-if="!loading && isListEmpty">
+					<view class="goods_empty_view" v-if="!loading && !contentError && isListEmpty">
 						<text class="goods_empty_text">{{ emptyListText }}</text>
 					</view>
 				</block>
 				<block v-else-if="!isActivityTab">
-					<view class="goods_empty_view" v-if="!loading && isListEmpty">
+					<view class="goods_empty_view" v-if="!loading && !contentError && isListEmpty">
 						<text class="goods_empty_text">{{ emptyListText }}</text>
 					</view>
-					<view class="stay-card travel-card" v-for="(item, index) in goodsList" :key="index" @click="goodsFn(item)">
-						<image :src="mediaUrl(item.image)" mode="aspectFill" />
+					<view class="stay-card travel-card" v-for="item in visibleGoodsList" :key="item.goodsId" @click="goodsFn(item)">
+						<image :src="mediaUrl(item.image)" mode="aspectFill" lazy-load @error="onCatalogImageError(item.image)" />
 						<view class="listing-body">
 							<view class="card-title">{{ item.goodsName }}</view>
 							<view class="meta" v-if="item.listingSummary">{{ item.listingSummary }}</view>
@@ -117,13 +133,13 @@
 					</view>
 				</block>
 				<block v-else>
-					<view class="goods_empty_view" v-if="!loading && isListEmpty">
+					<view class="goods_empty_view" v-if="!loading && !contentError && isListEmpty">
 						<text class="goods_empty_text">{{ emptyListText }}</text>
 					</view>
-					<view class="listing-card" v-for="item in activityList" :key="item.activityId" @click.stop="activityDetailFn(item)">
+					<view class="listing-card" v-for="item in visibleActivityList" :key="item.activityId" @click.stop="activityDetailFn(item)">
 						<image
 							v-if="item.activityCover && !item._coverFailed"
-							:src="host + item.activityCover"
+							:src="mediaUrl(item.activityCover)"
 							mode="aspectFill"
 							lazy-load
 							@error="onActivityCoverError(item)"
@@ -149,9 +165,9 @@
 								<view class="activity-meta-row">
 									<view class="activity-label">
 										<u-icon name="account" color="#701018" size="24" />
-										<text>报名人数</text>
+										<text>已报人数</text>
 									</view>
-									<text class="activity-value accent">{{ item.signcount || item.signCount || 0 }} / {{ item.maxCount || 0 }}</text>
+									<text class="activity-value accent">{{ activitySignupText(item) }}</text>
 								</view>
 							</view>
 							<view class="price-row">
@@ -171,6 +187,7 @@
 					</view>
 				</block>
 			</scroll-view>
+			</block>
 		</view>
 		<TabBar ref="tabsBar" class="tabs-bar" :tabBarShow="1"></TabBar>
 		<AuthProfilePopup ref="authProfilePopup" />
@@ -183,7 +200,7 @@
 	import LocationService from '@/utils/location'
 	import { parseInvitePageOptions } from '@/utils/invite'
 	import sharePageMixin from '@/utils/sharePageMixin'
-	import { bindPageAuthPopup } from '@/utils/login'
+	import { bindPageAuthPopup, runWithAuth } from '@/utils/login'
 	import { getSite } from '@/api/index'
 	import {
 		AD_POSITION,
@@ -191,13 +208,12 @@
 		loadAdImageUrl
 	} from '@/utils/adAsset'
 	import {
-		getGoodsCatrgorys,
-		getGoodsList
-	} from '@/api/shop/index'
-	import {
-		getActivityList,
-		getActivityCategoryList
-	} from '@/api/activity/index'
+		getCatalogCategories as getGoodsCatrgorys,
+		getCatalogGoods as getGoodsList,
+		getCatalogActivities as getActivityList,
+		getCatalogActivityCategories as getActivityCategoryList
+	} from '@/utils/catalogRequests'
+	import { catalogImageUrl, catalogImageKey } from '@/utils/catalogImage'
 	import { parseCourseMeta } from '@/utils/courseMeta'
 	import { compactListingText } from '@/utils/travelPresentation'
 	import {
@@ -212,6 +228,8 @@
 			AuthProfilePopup,
 		},
 		computed: {
+			visibleGoodsList() { return this.goodsList.slice(0, this.visibleCardCount) },
+			visibleActivityList() { return this.activityList.slice(0, this.visibleCardCount) },
 			currentNavbarItem() {
 				return this.navbarList.find(v => v.categoryId == this.navbarSelect) || null
 			},
@@ -229,8 +247,9 @@
 			},
 			isYunnanGoodsTab() {
 				const item = this.currentNavbarItem
-				return !!(item && String(item.categoryName || '').trim() === '云南好物')
+				return !!(item && ['云南好物', '云野好物'].includes(String(item.categoryName || '').trim()))
 			},
+			isYunnanPreparing() { return this.isYunnanGoodsTab },
 			isListEmpty() {
 				return this.isActivityTab ? this.activityList.length === 0 : this.goodsList.length === 0
 			},
@@ -240,6 +259,7 @@
 				return '暂无商品'
 			},
 			searchPlaceholder() {
+				if (this.isYunnanPreparing) return '云南好物准备中'
 				if (this.isActivityTab) return '搜索活动'
 				if (this.isEducationTab) return '搜索课程'
 				return '搜索热门商品'
@@ -249,6 +269,12 @@
 				const safeHeight = Number.isFinite(height) && height > 0 ? height : 400
 				return { height: safeHeight + 'px' }
 			},
+			categoryScrollStyle() {
+				return 'height:' + (this.isSeniorMode ? '56px' : this.scrollViewStyle.height)
+			},
+			goodsScrollStyle() {
+				return 'height:' + (this.isSeniorMode ? Math.max(120, this.bodyScrollHeight - 56) + 'px' : this.scrollViewStyle.height)
+			},
 			brandLogoDisplay() {
 				return this.brandLogoUrl || AD_FALLBACK.BRAND_LOGO
 			}
@@ -256,7 +282,11 @@
 		data() {
 			return {
 				host: this.$host,
+				visibleCardCount: 12,
+				failedCatalogImages: {},
+				contentRequestId: 0,
 				loading: false,
+				contentError: '',
 				siteData: null,
 				navbarList: [],
 				navbarSelect: 0,
@@ -305,7 +335,7 @@
 			if (requestedCategoryName) {
 				uni.removeStorageSync('currentClsName')
 				const requested = this.navbarList.find(item => (
-					String(item.categoryName || '').trim() === String(requestedCategoryName).trim()
+					String(item.categoryName || '').trim().replace('云野好物', '云南好物') === String(requestedCategoryName).trim()
 				))
 				if (requested) {
 					this.applyNavbarItem(requested)
@@ -376,6 +406,7 @@
 				}
 			}
 
+			if (this.loading) return
 			if (!this.goodsCatrgoryList.length) {
 				if (this.isActivityTab) {
 					const item = this.navbarList.find(v => v.categoryId == this.navbarSelect)
@@ -383,14 +414,30 @@
 				} else {
 					this.getGoodsCatrgoryFn(this.navbarSelect)
 				}
-			} else if (this.isListEmpty && !this.loading) {
+			} else if (!this.loading && (this.isListEmpty || this.isActivityTab || this.isEducationTab)) {
 				this.loadContentList()
 			}
 		},
 		methods: {
+			activitySignupText(item) {
+				const count = Number(item.signCount || item.signcount) || 0
+				const max = Number(item.maxCount)
+				return Number.isFinite(max) && max > 0 ? `${count} / ${max} 人` : `${count} 人 · 不限人数`
+			},
+			loadMoreCards() {
+				this.visibleCardCount = Math.max(12, Math.min(this.visibleCardCount + 12, Math.max(this.goodsList.length, this.activityList.length)))
+			},
+			onCatalogImageError(path) {
+				const key = catalogImageKey(path, this.host)
+				if (!this.failedCatalogImages[key]) this.$set(this.failedCatalogImages, key, true)
+			},
+			openCart() {
+				if (this.isYunnanPreparing) return
+				runWithAuth(this, ok => { if (ok) uni.navigateTo({url:'/packagesMall/cart/cart'}) })
+			},
 			mediaUrl(path) {
 				if (!path) return ''
-				return /^https?:\/\//.test(path) ? path : this.host + path
+				return catalogImageUrl(path, this.host, this.failedCatalogImages)
 			},
 			getShareConfig() {
 				const item = this.currentNavbarItem
@@ -443,6 +490,8 @@
 					tagList,
 					image,
 					price: item.vipPrice || item.price,
+					paidSignupCount: item.paidSignupCount != null && Number.isFinite(Number(item.paidSignupCount))
+						? Math.max(0, Math.floor(Number(item.paidSignupCount))) : null,
 					unit: item.unit,
 					goodsType: item.goodsType,
 					description: item.description,
@@ -462,7 +511,8 @@
 						const bodyRect = res && res[0]
 						const windowInfo = uni.getWindowInfo ? uni.getWindowInfo() : uni.getSystemInfoSync()
 						const windowHeight = Number(windowInfo.windowHeight) || 0
-						const tabBarH = uni.upx2px(118)
+						const inset = (windowInfo.safeAreaInsets && windowInfo.safeAreaInsets.bottom) || 0
+						const tabBarH = this.isSeniorMode ? 80 + inset : uni.upx2px(118)
 						let available = 0
 						if (bodyRect && Number.isFinite(bodyRect.top)) {
 							available = windowHeight - bodyRect.top - tabBarH
@@ -492,6 +542,12 @@
 			},
 			onActivityCoverError(item) {
 				if (!item) return
+				const key = catalogImageKey(item.activityCover, this.host)
+				const originalUrl = /^https?:\/\//.test(item.activityCover) ? item.activityCover : this.host + item.activityCover
+				if (!this.failedCatalogImages[key] && this.mediaUrl(item.activityCover) !== originalUrl) {
+					this.onCatalogImageError(item.activityCover)
+					return
+				}
 				this.$set(item, '_coverFailed', true)
 			},
 			switchToTravel() {
@@ -535,7 +591,7 @@
 			},
 			switchToYunnanGoods() {
 				if (this.isYunnanGoodsTab) return
-				const item = this.navbarList.find(v => String(v.categoryName || '').trim() === '云南好物')
+				const item = this.navbarList.find(v => ['云南好物', '云野好物'].includes(String(v.categoryName || '').trim()))
 				if (item) this.applyNavbarItem(item)
 			},
 			async syncSiteDisplay() {
@@ -570,9 +626,14 @@
 				}
 			},
 			applyNavbarItem(item, keepSearch = false) {
+				this.contentRequestId += 1
+				this.visibleCardCount = 12
+				this.goodsList = []
+				this.activityList = []
 				this.navbarSelect = item.categoryId
 				this.goodsCatrgorySelect = 0
 				this.loading = false
+				this.contentError = ''
 				this.travelGoodsRows = []
 				this.travelGoodsLoaded = false
 				if (!keepSearch) {
@@ -590,6 +651,7 @@
 				})
 			},
 			searchFn() {
+				if (this.isYunnanPreparing) return
 				uni.navigateTo({
 					url: '/packagesMall/search/search'
 				})
@@ -598,8 +660,12 @@
 				this.applyNavbarItem(data)
 			},
 			async getGoodsCatrgoryFn(id) {
+				const requestId = this.contentRequestId
 				this.goodsCatrgoryList = []
+				if (this.isYunnanPreparing) { this.goodsList = []; this.loading = false; return }
 				try {
+					this.loading = true
+					this.contentError = ''
 					const categoryRequest = getGoodsCatrgorys({
 						parentId: id,
 						status: 1
@@ -610,6 +676,7 @@
 							getGoodsList({ categoryId: id, ignoreSite: true })
 						])
 						: [await categoryRequest, null]
+					if (requestId !== this.contentRequestId || String(id) !== String(this.navbarSelect)) return
 					let categoryRows = categoryResponse.data || []
 					if (this.isTravelTab) {
 						this.travelGoodsRows = (goodsResponse.data || []).filter(isVisibleTravelGoods)
@@ -646,6 +713,7 @@
 					}
 					this.getGoodsListFn()
 				} catch (err) {
+					if (requestId !== this.contentRequestId) return
 					console.log('getGoodsCatrgorys', err)
 					this.goodsCatrgoryList = [{
 						categoryId: 0,
@@ -657,13 +725,18 @@
 				}
 			},
 			getActivityCategoryFn(parentId) {
+				const requestId = this.contentRequestId
 				this.goodsCatrgoryList = []
+				this.loading = true
+				this.contentError = ''
 				getActivityCategoryList({
 					parentId: parentId || 0
 				}).then(res => {
+					if (requestId !== this.contentRequestId) return
 					this.goodsCatrgoryList = this.buildActivitySideList(res.data)
 					this.getActivityListFn()
 				}).catch(err => {
+					if (requestId !== this.contentRequestId) return
 					console.log('getActivityCategoryList', err)
 					this.goodsCatrgoryList = this.buildActivitySideList([])
 					this.getActivityListFn()
@@ -673,14 +746,17 @@
 			},
 			loadContentList() {
 				if (this.isActivityTab) {
-					this.getActivityListFn()
+					return this.getActivityListFn()
 				} else {
-					this.getGoodsListFn()
+					return this.getGoodsListFn()
 				}
 			},
 			getGoodsListFn() {
+				if (this.isYunnanPreparing) { this.goodsList = []; this.loading = false; return }
 				if (!this.navbarSelect) return
+				const requestId = ++this.contentRequestId
 				this.loading = true
+				this.contentError = ''
 				const categoryId = this.goodsCatrgorySelect == 0
 					? this.navbarSelect
 					: this.goodsCatrgorySelect
@@ -703,21 +779,26 @@
 					this.setBodyScrollHeight()
 					return
 				}
-				getGoodsList(params).then(res => {
+				return getGoodsList(params, { refresh: this.isEducationTab }).then(res => {
+					if (requestId !== this.contentRequestId) return
 					this.goodsList = []
 					;(res.data || []).filter(isVisibleCatalogGoods).forEach((item) => {
 						this.goodsList.push(this.buildGoodsListItem(item))
 					})
 				}).catch(err => {
+					if (requestId !== this.contentRequestId) return
 					console.log('getGoodsList', err)
-					this.goodsList = []
+					this.contentError = this.isListEmpty ? '加载失败，请检查网络后重试' : '刷新失败，当前显示上次内容'
 				}).finally(() => {
+					if (requestId !== this.contentRequestId) return
 					this.loading = false
 					this.setBodyScrollHeight()
 				})
 			},
 			getActivityListFn() {
+				const requestId = ++this.contentRequestId
 				this.loading = true
+				this.contentError = ''
 				const params = {
 					status: 1
 				}
@@ -734,20 +815,26 @@
 				if (keyword) {
 					params.activityName = keyword
 				}
-				getActivityList(params)
+				return getActivityList(params, { refresh: true })
 					.then(res => {
+						if (requestId !== this.contentRequestId) return
 						this.activityList = res.rows || []
 					}).catch(err => {
+						if (requestId !== this.contentRequestId) return
 						console.log('getActivityList', err)
-						this.activityList = []
+						this.contentError = this.isListEmpty ? '加载失败，请检查网络后重试' : '刷新失败，当前显示上次内容'
 					}).finally(() => {
+						if (requestId !== this.contentRequestId) return
 						this.loading = false
 						this.setBodyScrollHeight()
 					})
 			},
 			menuFn(data) {
+				this.visibleCardCount = 12
 				this.searchKeyword = ''
 				this.goodsCatrgorySelect = data.categoryId
+				this.goodsList = []
+				this.activityList = []
 				this.loadContentList()
 				this.$nextTick(() => {
 					this.setBodyScrollHeight()

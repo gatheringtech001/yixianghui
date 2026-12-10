@@ -44,6 +44,8 @@ public interface IAppGoodsService
      */
     public int updateAppGoods(AppGoods appGoods);
 
+    String changeEducationSignup(Long goodsId, boolean ended);
+
     /**
      * 批量删除商品
      * 

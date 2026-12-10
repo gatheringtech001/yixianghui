@@ -65,6 +65,7 @@
           />
           <span v-else-if="col.type === 'date'">{{ formatDate(scope.row[col.prop]) }}</span>
           <span v-else-if="col.prop === 'customerName'" class="cell-name">{{ scope.row[col.prop] || '-' }}</span>
+          <span v-else-if="col.prop === 'miniProgramNickname'">{{ scope.row.miniProgramNickname || '未记录' }}</span>
           <span v-else :class="{ 'cell-empty': isEmpty(scope.row[col.prop]) }">{{ displayCell(scope.row[col.prop]) }}</span>
         </template>
       </el-table-column>

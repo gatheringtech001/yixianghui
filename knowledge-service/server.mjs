@@ -6,6 +6,9 @@ import { createConsoleHandler } from "./console.mjs";
 import { openFeishuMedia } from "./preview.mjs";
 import { AssetIndex } from "./assets.mjs";
 import { createAssetHandler } from "./assets-http.mjs";
+import { createDirectoryHandler } from "./directory.mjs";
+import { mediaDirectoryPage } from "./media-directory.mjs";
+import { retrieveImages } from './image-retrieval.mjs';
 import {
   AzureModels,
   FeishuSource,
@@ -82,6 +85,9 @@ export function createServer(settings = config()) {
     manifestFile: settings.manifestFile,
   });
   let syncing = null;
+  const directoryHandler = createDirectoryHandler({ token: settings.apiToken, manifestFile: settings.manifestFile,
+    readDocument: id => service.source.readDocument(id),
+    loadMedia: params => mediaDirectoryPage(store, params) });
   const assetHandler = createAssetHandler({ tokens: settings.writerTokens ?? "{}",
     forbiddenTokens: [settings.apiToken, settings.adminToken], index: new AssetIndex({ store, models: service.models }) });
   const consoleHandler = createConsoleHandler({ token: settings.apiToken,
@@ -93,6 +99,7 @@ export function createServer(settings = config()) {
   });
   return http.createServer(async (request, response) => {
     try {
+      if (await directoryHandler(request, response)) return;
       if (await assetHandler(request, response)) return;
       if (await consoleHandler(request, response)) return;
       if (request.method === "GET" && request.url === "/health") {
@@ -101,6 +108,7 @@ export function createServer(settings = config()) {
       if (request.method === "POST" && request.url === "/search") {
         if (!authorized(request, settings.apiToken)) return reply(response, 401, { error: "unauthorized" });
         const body = await readBody(request);
+        if (['images', 'media'].includes(body.mode)) return reply(response, 200, await retrieveImages(service, body));
         const results = await service.search(body.question, Number(body.limit ?? 8));
         return reply(response, 200, {
           question: body.question, rerankModel: settings.rerank.model, scoreType: "rank_only", results,
@@ -121,7 +129,7 @@ export function createServer(settings = config()) {
       return reply(response, 404, { error: "not found" });
     } catch (error) {
       console.error(new Date().toISOString(), error.message);
-      if (error instanceof QuestionInputError || error instanceof SyntaxError) {
+      if (error.status === 400 || error instanceof QuestionInputError || error instanceof SyntaxError) {
         return reply(response, 400, { error: error.message });
       }
       if (error instanceof LunaRerankError) {

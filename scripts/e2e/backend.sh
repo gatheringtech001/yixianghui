@@ -241,11 +241,14 @@ apply_e2e_product_fixture() {
   local database="${E2E_DB_NAME:-yixianghui_e2e}"
   local username="${E2E_DB_USERNAME:-yixianghui_e2e}"
   local fixture="${REPO_ROOT}/sql/e2e-production-products.sql"
+  local education_signup_migration="${REPO_ROOT}/sql/patch_education_signup_closed.sql"
   local counts
   require_file "${fixture}"
+  require_file "${education_signup_migration}"
   validate_identifier "${database}"
   validate_identifier "${username}"
   "${MYSQL_BIN}" -u"${username}" "${database}" < "${fixture}"
+  "${MYSQL_BIN}" -u"${username}" "${database}" < "${education_signup_migration}"
   counts="$("${MYSQL_BIN}" -u"${username}" -Nse "
     SELECT CONCAT(
       (SELECT COUNT(*) FROM ${database}.app_goods), ',',
