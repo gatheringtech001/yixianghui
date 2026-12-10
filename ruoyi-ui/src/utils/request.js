@@ -107,6 +107,8 @@ service.interceptors.response.use(res => {
         })
       }).catch(() => {});
       return Promise.reject(new Error(msg))
+    } else if (code !== 200 && res.config.silentError) {
+      return Promise.reject(new Error(msg))
     } else if (code === 500) {
       Message({ message: msg, type: 'error' })
       return Promise.reject(new Error(msg))
@@ -121,6 +123,7 @@ service.interceptors.response.use(res => {
     }
   },
   error => {
+    if (error.config && error.config.silentError) return Promise.reject(error)
     console.log('err' + error)
     let { message } = error;
     if (message == "Network Error") {

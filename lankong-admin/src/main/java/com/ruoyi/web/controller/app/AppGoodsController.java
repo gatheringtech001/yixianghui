@@ -34,6 +34,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 
 import org.springframework.web.bind.annotation.RequestMapping;
 
+import org.springframework.web.bind.annotation.RequestParam;
+
 import org.springframework.web.bind.annotation.RestController;
 
 import com.ruoyi.common.annotation.Log;
@@ -104,7 +106,7 @@ public class AppGoodsController extends BaseController
 
     {
 
-        startPage();
+        AppGoodsListPagination.startPage(appGoods);
 
         List<AppGoods> list = appGoodsService.selectAppGoodsList(appGoods);
 
@@ -222,6 +224,20 @@ public class AppGoodsController extends BaseController
 
 
 
+    @ApiOperation("修改课程报名状态")
+    @PreAuthorize("@ss.hasPermi('system:app_goods:edit')")
+    @Log(title = "课程报名状态", businessType = BusinessType.UPDATE)
+    @PutMapping("/{goodsId}/education-signup")
+    public AjaxResult changeEducationSignup(@PathVariable("goodsId") Long goodsId, @RequestParam("ended") boolean ended)
+    {
+        String phase = appGoodsService.changeEducationSignup(goodsId, ended);
+        if ("closed".equals(phase)) return success("报名状态已改为已结束");
+        if ("not_start".equals(phase)) return success("报名状态已改为未开始");
+        return success("报名状态已改为报名中");
+    }
+
+
+
     /**
 
      * 删除商品
@@ -238,7 +254,7 @@ public class AppGoodsController extends BaseController
 
     @DeleteMapping("/{goodsIds}")
 
-    public AjaxResult remove(@PathVariable Long[] goodsIds)
+    public AjaxResult remove(@PathVariable("goodsIds") Long[] goodsIds)
 
     {
 

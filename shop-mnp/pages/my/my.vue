@@ -1,5 +1,5 @@
 <template>
-	<view class="page">
+	<view :class="displayModeClass" class="page">
 		<scroll-view class="profile-scroll" scroll-y :show-scrollbar="false">
 			<view class="profile-head" :style="profileHeadPadding">
 				<view class="profile-top">
@@ -65,11 +65,11 @@
 						<text class="order-label">待付款</text>
 						<text class="order-badge" v-if="orders && orders > 0">{{ orders }}</text>
 					</view>
-					<view class="order-item" @click="onSkipOrder(2)">
+					<view class="order-item" @click="onSkipOrder(6)">
 						<image class="order-icon" src="/static/profile-icons/order-shipping.png" mode="aspectFit" />
 						<text class="order-label">待发货</text>
 					</view>
-					<view class="order-item" @click="onSkipOrder(3)">
+					<view class="order-item" @click="onSkipOrder(7)">
 						<image class="order-icon" src="/static/profile-icons/order-receive.png" mode="aspectFit" />
 						<text class="order-label">待收货</text>
 					</view>
@@ -87,7 +87,7 @@
 				<view class="service-row" @click="onServer('retail')">
 					<view class="row-left">
 						<image class="service-icon" src="/static/profile-icons/service-advisor.png" mode="aspectFit" />
-						<text>康养顾问中心</text>
+						<text>达人中心</text>
 					</view>
 					<text class="row-arrow">&gt;</text>
 				</view>
@@ -373,15 +373,9 @@
 				}
 			},
 			onSetting() {
-				runWithAuth(this, (ok) => {
-					if (!ok) return
-					this.userInfo = uni.getStorageSync('userInfo')
-					uni.navigateTo({
-						url: '/packagesPublic/Setting/Setting',
-						fail: () => {
-							uni.showToast({ title: '跳转失败，请重试', icon: 'none' })
-						}
-					})
+				uni.navigateTo({
+					url: '/packagesPublic/Setting/Setting',
+					fail: () => uni.showToast({ title: '跳转失败，请重试', icon: 'none' })
 				})
 			},
 			onUserInfo() {

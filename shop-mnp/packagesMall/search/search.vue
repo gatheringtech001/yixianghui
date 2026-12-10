@@ -1,5 +1,5 @@
 <template>
-	<view class="page_container">
+	<view :class="displayModeClass" class="page_container">
 		<u-navbar
 			class="weapp-nav-box detail-nav"
 			:is-back="true"
@@ -50,9 +50,10 @@
 						:key="item.id"
 						@tap.stop="openResult(item)"
 					>
-						<image v-if="item.image" :src="imageUrl(item.image)" mode="aspectFill" />
+						<image v-if="item.image && !failedOriginalImages[imageKey(item.image)]" :src="imageUrl(item.image)" mode="aspectFill" lazy-load @error="onImageError(item.image)" />
+						<view v-else class="result-cover-placeholder">暂无封面</view>
 						<view class="item_content_view">
-							<view class="result-type">{{ group.label }}</view>
+							<view class="result-type" v-if="item.type !== 'yunnan'">{{ group.label }}</view>
 							<view class="content_title_view">{{ item.title }}</view>
 							<view class="content_desc_view" v-if="item.description">{{ item.description }}</view>
 							<view class="content_meta_view" v-if="item.meta">{{ item.meta }}</view>
@@ -90,6 +91,7 @@
 <script>
 	import { getGoodsList } from '@/api/shop/index'
 	import { getActivityList } from '@/api/activity/index'
+	import { catalogImageUrl, catalogImageKey } from '@/utils/catalogImage'
 
 	export default {
 		data() {
@@ -103,6 +105,8 @@
 				emptySearchKeyword: '',
 				searchError: '',
 				resultGroups: [],
+				failedCatalogImages: {},
+				failedOriginalImages: {},
 				pageScrollHeight: 0
 			};
 		},
@@ -130,8 +134,17 @@
 				return String(tags || '').split(/[,|，]/).map(v => v.trim()).filter(Boolean)
 			},
 			imageUrl(path) {
-				if (!path || /^https?:\/\//.test(path)) return path
-				return this.host + path
+				return catalogImageUrl(path, this.host, this.failedCatalogImages)
+			},
+			imageKey(path) { return catalogImageKey(path, this.host) },
+			onImageError(path) {
+				const key = this.imageKey(path)
+				const original = catalogImageUrl(path, this.host, { [key]: true })
+				if (this.imageUrl(path) !== original) {
+					this.$set(this.failedCatalogImages, key, true)
+				} else {
+					this.$set(this.failedOriginalImages, key, true)
+				}
 			},
 			searchScore(item, keyword) {
 				const value = keyword.toLowerCase()
@@ -152,17 +165,21 @@
 				const image = item.goodsCover || String(item.goodsImages || '').split(',')[0]
 				const typeByGoodsType = {
 					hotel: 'travel',
+					online: 'yunnan',
 					education: 'education'
 				}
+				const price = item.price
+				const tags = this.parseTags(item.tags)
 				return {
 					id: item.goodsId,
 					type: typeByGoodsType[item.goodsType] || '',
 					title: item.goodsName,
 					description: item.description || '',
 					meta: '',
-					tags: this.parseTags(item.tags),
+					tags: item.goodsType === 'online'
+						? tags.filter(tag => !['云野集', '云南好物'].includes(tag)) : tags,
 					image,
-					priceText: `￥${item.vipPrice || item.price || 0}`
+					priceText: `￥${price || 0}`
 				}
 			},
 			buildActivityResult(item) {
@@ -175,7 +192,7 @@
 					meta: [item.activityTime, item.address].filter(Boolean).join(' · '),
 					tags: this.parseTags(item.tags),
 					image: item.activityCover,
-					priceText: isFree ? '免费' : `￥${item.vipPrice || item.price || 0}`
+					priceText: isFree ? '免费' : `￥${item.price || 0}`
 				}
 			},
 			buildResultGroups(goods, activities, keyword) {
@@ -260,6 +277,7 @@
 			openResult(item) {
 				const paths = {
 					travel: `/packagesMall/GoodsDetails/SojournGoodsDetails?id=${item.id}`,
+					yunnan: `/packagesMall/GoodsDetails/GoodsDetails?id=${item.id}`,
 					education: `/packagesMall/GoodsDetails/EducationGoodsDetails?id=${item.id}`,
 					activity: `/packagesMall/Activity/detail/index?id=${item.id}`
 				}

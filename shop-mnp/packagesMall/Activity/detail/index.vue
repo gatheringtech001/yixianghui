@@ -1,5 +1,5 @@
 <template>
-	<view class="page_container">
+	<view :class="displayModeClass" class="page_container">
 		<u-navbar
 			class="weapp-nav-box detail-nav"
 			:is-back="true"
@@ -18,7 +18,7 @@
 			:show-scrollbar="false"
 		>
 			<view class="head" v-if="detailInfo">
-				<image :src="host + detailInfo.activityCover" mode="aspectFill"></image>
+				<image :src="activityCoverUrl" mode="aspectFill" @tap.stop="previewDetailImages(detailInfo.activityCover)"></image>
 				<view
 					class="collect-star"
 					:class="{ collected: !!collectId }"
@@ -26,7 +26,7 @@
 					@click.stop="toggleCollect"
 				>
 					<u-icon
-						:name="collectId ? 'star-fill' : 'star'"
+						:name="collectId ? 'heart-fill' : 'heart'"
 						color="#701018"
 						size="44"
 					></u-icon>
@@ -39,10 +39,10 @@
 				</view>
 				<view class="activity-progress-block">
 					<view class="activity-progress-head">
-						<text class="field-label">报名人数</text>
-						<text class="field-value">{{ activitySignCount }} / {{ detailInfo.maxCount || 0 }}</text>
+						<text class="field-label">已报人数</text>
+						<text class="field-value">{{ activitySignCount }}{{ activityMaxCount ? ' / ' + activityMaxCount + ' 人' : ' 人 · 不限人数' }}</text>
 					</view>
-					<view class="progress">
+					<view class="progress" v-if="activityMaxCount">
 						<view class="progress-bar" :style="{ width: enrollRatio }"></view>
 					</view>
 				</view>
@@ -76,10 +76,10 @@
 					<text class="field-value fee-free" v-if="isActivityFree(detailInfo)">免费</text>
 					<text class="field-value fee-paid" v-else>￥{{ getActivityPrice(detailInfo) }} / 人</text>
 				</view>
-				<view class="activity-field activity-description">
+				<view class="activity-description">
 					<text class="field-label">活动详情介绍</text>
 					<view class="description-content">
-						<u-parse :html="detailInfo.content" />
+						<u-parse :html="displayRichText(detailInfo.content)" :preview="true" />
 					</view>
 				</view>
 			</view>
@@ -93,9 +93,9 @@
 			<view
 				v-else-if="activityPhase === 'applying'"
 				class="apply-btn"
-				:class="{ disabled: detailInfo && activitySignCount == detailInfo.maxCount }"
+				:class="{ disabled: activityFull }"
 				@click="apply"
-			>{{ detailInfo && activitySignCount == detailInfo.maxCount ? '名额已满' : applyBtnText }}</view>
+			>{{ activityFull ? '名额已满' : applyBtnText }}</view>
 			<view v-else class="apply-btn disabled">{{ statusText }}</view>
 		</view>
 		<AuthProfilePopup ref="authProfilePopup" />
@@ -103,7 +103,7 @@
 </template>
 
 <script>
-	import { getActivityInfo, getActivityOrderList, addActivityOrder } from '@/api/activity/index'
+	import { getActivityInfo, getActivityOrderList } from '@/api/activity/index'
 	import { goodsCollect, deleteCollect, goodsCollectList } from '@/api/member/index'
 	import { parseInvitePageOptions } from '@/utils/invite'
 	import sharePageMixin from '@/utils/sharePageMixin'
@@ -111,6 +111,7 @@
 	import { getActivityPhase, getActivityPhaseText } from '@/utils/activityPhase'
 	import { runWithAuth, bindPageAuthPopup } from '@/utils/login'
 	import { prepareRichTextHtml } from '@/utils/richText'
+	import { detailImageUrl, previewDetailImages } from '@/utils/detailImagePreview'
 	import { findActiveActivityOrder } from '@/utils/activityOrderState'
 	import AuthProfilePopup from '@/components/AuthProfilePopup/AuthProfilePopup.vue'
 	export default {
@@ -142,6 +143,9 @@
 			this.setPageScrollHeight()
 		},
 		computed: {
+			activityCoverUrl() {
+				return detailImageUrl(this.detailInfo && this.detailInfo.activityCover, this.host)
+			},
 			navTitle() {
 				return (this.detailInfo && this.detailInfo.activityName) || '活动详情'
 			},
@@ -159,14 +163,20 @@
 				return 'ended'
 			},
 			enrollRatio() {
-				if (!this.detailInfo || !this.detailInfo.maxCount) return '0%'
-				const signCount = this.detailInfo.signCount || this.detailInfo.signcount || 0
-				const ratio = (signCount / this.detailInfo.maxCount) * 100
+				if (!this.activityMaxCount) return '0%'
+				const ratio = (this.activitySignCount / this.activityMaxCount) * 100
 				return `${Math.min(ratio, 100)}%`
+			},
+			activityMaxCount() {
+				const max = Number(this.detailInfo && this.detailInfo.maxCount)
+				return Number.isFinite(max) && max > 0 ? max : 0
+			},
+			activityFull() {
+				return this.activityMaxCount > 0 && this.activitySignCount >= this.activityMaxCount
 			},
 			activitySignCount() {
 				if (!this.detailInfo) return 0
-				return this.detailInfo.signCount || this.detailInfo.signcount || 0
+				return Number(this.detailInfo.signCount || this.detailInfo.signcount) || 0
 			},
 			applyBtnText() {
 				if (!this.detailInfo) return '立即报名'
@@ -175,6 +185,9 @@
 			}
 		},
 		methods: {
+			previewDetailImages(current, images) {
+				return previewDetailImages.call(this, current, images)
+			},
 			async loadBookingState() {
 				const token = uni.getStorageSync('token')
 				const userInfo = uni.getStorageSync('userInfo')
@@ -299,7 +312,7 @@
 					return
 				}
 				if (this.activityPhase !== 'applying') return
-				if (this.activitySignCount == this.detailInfo.maxCount) return
+				if (this.activityFull) return
 				let userInfo = uni.getStorageSync('userInfo')
 				if (!userInfo || userInfo == '' || userInfo == undefined) {
 					uni.showToast({
@@ -313,50 +326,8 @@
 					}, 2000)
 					return
 				}
-				if (!this.isActivityFree(this.detailInfo)) {
-					uni.navigateTo({
-						url: `/packagesMall/ConfirmOrder/ActivityConfirmOrder?id=${this.detailInfo.activityId}`
-					})
-					return
-				}
-				let _this = this
-				uni.showModal({
-					title: '活动预约确认',
-					content: '',
-					placeholderText: '请输入报名人数',
-					editable: true,
-					confirmText: '确定报名',
-					cancelText: '取消',
-					success: res => {
-						if (res.confirm) {
-							const signCount = parseInt(res.content, 10)
-							if (!signCount || signCount < 1) {
-								uni.showToast({
-									icon: 'none',
-									title: '请输入有效报名人数'
-								})
-								return
-							}
-							let params = {
-								activityId: _this.detailInfo.activityId,
-								signCount: signCount
-							}
-							addActivityOrder(params).then(result => {
-								_this.activeActivityOrder = result && result.data
-								uni.showToast({
-									icon: 'none',
-									title: '活动报名成功~'
-								})
-								_this.getDetail(_this.activityId)
-								_this.loadBookingState()
-							}).catch(err => {
-								uni.showToast({
-									icon: 'none',
-									title: (err && err.message) || '报名失败'
-								})
-							})
-						}
-					}
+				uni.navigateTo({
+					url: `/packagesMall/ConfirmOrder/ActivityConfirmOrder?id=${this.detailInfo.activityId}`
 				})
 			}
 		}

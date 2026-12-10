@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS `app_goods_education_ext` (
   `start_date` date DEFAULT NULL COMMENT '开课日期',
   `signup_start` date DEFAULT NULL COMMENT '报名开始日期',
   `signup_end` date DEFAULT NULL COMMENT '报名截止日期',
+  `signup_closed` tinyint(1) NOT NULL DEFAULT 0 COMMENT '报名是否已结束（未设置截止日的课程）',
   `material_note` varchar(255) DEFAULT '' COMMENT '材料备注',
   `consult_phone` varchar(30) DEFAULT '' COMMENT '咨询电话',
   `create_time` datetime DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
