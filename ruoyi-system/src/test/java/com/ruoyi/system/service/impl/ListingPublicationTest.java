@@ -31,13 +31,13 @@ class ListingPublicationTest {
         service = new AppListingPublicationService();
         setField("jdbc", jdbc);
         setField("cache", new RedisCache() { @Override public boolean deleteObject(String key) { evicted.add(key); return true; } });
-        jdbc.execute("create table app_goods(goods_id bigint primary key,goods_name varchar,goods_cover varchar,dept_id bigint,category_id bigint,price decimal,stock bigint,is_sku int,goods_type varchar,status varchar,update_time timestamp,content varchar)");
+        jdbc.execute("create table app_goods(goods_id bigint primary key,goods_name varchar,goods_cover varchar,dept_id bigint,category_id bigint,price decimal,vip_price decimal,stock bigint,is_sku int,goods_type varchar,status varchar,update_time timestamp,content varchar)");
         jdbc.execute("create table app_goods_sku(goods_id bigint,status varchar,price decimal,stock int,sku_id bigint,sku_type varchar,par_sku_id varchar)");
         jdbc.execute("create table app_goods_education_ext(goods_id bigint,class_size_max int)");
         jdbc.execute("create table app_goods_sku_option(goods_id bigint,sku_id bigint,option_type varchar,option_value varchar)");
         jdbc.execute("create table app_goods_related(goods_id bigint,content varchar)");
         jdbc.execute("create table app_activity(activity_id bigint primary key,activity_name varchar,activity_cover varchar,address varchar,activity_time varchar,dept_id bigint,is_free int,vip_price decimal,sign_end_time timestamp,activity_end_time timestamp,max_count varchar,sign_count varchar,status varchar,update_time timestamp)");
-        jdbc.update("insert into app_goods values(1,'合成课程','/cover.jpg',105,63,250,10,0,'education','0',null,'原正文')");
+        jdbc.update("insert into app_goods values(1,'合成课程','/cover.jpg',105,63,250,null,10,0,'education','0',null,'原正文')");
         jdbc.update("insert into app_goods_related values(1,'原特色')");
         jdbc.update("insert into app_activity values(2,'合成活动','/cover.jpg','测试地点','周末',105,0,50,null,null,'10','0','0',null)");
     }
@@ -54,6 +54,15 @@ class ListingPublicationTest {
         assertEquals(1, evicted.size());
         assertEquals(1, tx.<Integer>execute(s -> service.changeGoods(1L, "1", "0")));
         assertEquals("0", jdbc.queryForObject("select status from app_goods where goods_id=1", String.class));
+    }
+
+    @Test void publishingLegacyCourseWritesDefaultVipPriceWithoutChangingRegularPrice() {
+        tx.execute(s -> service.changeGoods(1L, "0", "1"));
+        assertEquals(250, jdbc.queryForObject("select vip_price from app_goods where goods_id=1", Integer.class));
+        assertEquals(250, jdbc.queryForObject("select price from app_goods where goods_id=1", Integer.class));
+        jdbc.update("update app_goods set status='0',vip_price=200 where goods_id=1");
+        tx.execute(s -> service.changeGoods(1L, "0", "1"));
+        assertEquals(200, jdbc.queryForObject("select vip_price from app_goods where goods_id=1", Integer.class));
     }
 
     @Test void staleRequestAndInvalidStatusNeverWrite() {

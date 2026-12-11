@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import Vue from 'vue'
 import compiler from 'vue-template-compiler'
+import * as pricingHelpers from '../src/utils/goods-pricing.mjs'
 
 const source = readFileSync(new URL('../src/views/system/app_goods/index.vue', import.meta.url), 'utf8')
 const { script } = compiler.parseComponent(source)
@@ -14,7 +15,7 @@ async function editor() {
   const { data, computed, watch, methods } = vm.runInNewContext(
     script.content.replace(/^import .*$/gm, '').replace('export default', 'module.exports ='),
     {
-      ...skuHelpers, module: {}, Treeselect: {}, ListingPreview: {}, EducationSignupStatus: {}, TravelSkuTable: {},
+      ...skuHelpers, ...pricingHelpers, module: {}, Treeselect: {}, ListingPreview: {}, EducationSignupStatus: {}, TravelSkuTable: {},
       publicationLabel: () => '',
       updateApp_goods: async payload => { writes.push(JSON.parse(JSON.stringify(payload))) }
     }

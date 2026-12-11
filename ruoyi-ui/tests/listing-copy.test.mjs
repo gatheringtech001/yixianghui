@@ -76,6 +76,21 @@ test('paid activity resets signups and views; member card requires a new key', (
   assert.ok(!('cardId' in card))
 })
 
+test('one-seat source requires explicit capacity on course copy, while a normal capacity stays intact', () => {
+  const source = { goodsType: 'education', price: 300, educationExt: { classSizeMax: 1 } }
+  const draft = createListingCopy('goods', source)
+  assert.equal(draft.vipPrice, 300)
+  assert.equal(draft.educationExt.classSizeMax, null)
+  assert.equal(source.educationExt.classSizeMax, 1)
+  assert.equal(createListingCopy('goods', {
+    ...source, vipPrice: 280, educationExt: { classSizeMax: 20 }
+  }).vipPrice, 280)
+  assert.equal(createListingCopy('goods', {
+    ...source, educationExt: { classSizeMax: 20 }
+  }).educationExt.classSizeMax, 20)
+  assert.equal(createListingCopy('goods', { goodsType: 'hotel', isSku: 1, price: 300 }).vipPrice, undefined)
+})
+
 test('copy submit is always POST, strips DB identities again, and preserves an explicit publish choice', async () => {
   const calls = []
   const add = async (payload) => calls.push(payload)

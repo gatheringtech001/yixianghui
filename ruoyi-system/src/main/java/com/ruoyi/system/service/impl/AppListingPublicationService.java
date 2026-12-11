@@ -3,6 +3,7 @@ package com.ruoyi.system.service.impl;
 import com.ruoyi.common.constant.CacheConstants;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.system.domain.GoodsSalePrice;
 import java.math.BigDecimal;
 import java.util.Date;
 import java.util.List;
@@ -25,6 +26,7 @@ public class AppListingPublicationService {
         validateRequest(id, expectedStatus, status);
         Map<String, Object> row = lock("app_goods", "goods_id", id);
         checkExpected(row, expectedStatus);
+        BigDecimal defaultedVipPrice = null;
         if ("1".equals(status)) {
             requireText(row, "goods_name", "填写商品名称");
             requireText(row, "goods_cover", "上传封面");
@@ -38,13 +40,17 @@ public class AppListingPublicationService {
                     if (available == null || available == 0) throw new ServiceException("配置有价格和库存的启用规格后再上架");
                 }
             } else {
-                requirePositive(row, "price", "填写大于 0 的价格");
+                BigDecimal price = number(row.get("price"));
+                BigDecimal vipPrice = number(row.get("vip_price"));
+                defaultedVipPrice = GoodsSalePrice.vipPriceToBackfillOnPublication(price, vipPrice);
                 boolean unlimited = "education".equals(text(row.get("goods_type"))) && jdbc.queryForObject(
                     "select count(*) from app_goods_education_ext where goods_id=? and class_size_max=0", Integer.class, id) > 0;
                 if (!unlimited) requirePositive(row, "stock", "填写可售库存");
             }
         }
-        int changed = update("app_goods", "goods_id", id, status);
+        int changed = defaultedVipPrice == null ? update("app_goods", "goods_id", id, status)
+                : requireOne(jdbc.update("update app_goods set status=?,vip_price=?,update_time=current_timestamp where goods_id=?",
+                        status, defaultedVipPrice, id));
         // Evict after commit, never allow the old row to be repopulated before commit.
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronizationAdapter() {
             @Override public void afterCommit() { cache.deleteObject(CacheConstants.APP_GOODS + "id:" + id); }
@@ -104,7 +110,10 @@ public class AppListingPublicationService {
     }
 
     private int update(String table, String key, Long id, String status) {
-        int changed = jdbc.update("update " + table + " set status=?,update_time=current_timestamp where " + key + "=?", status, id);
+        return requireOne(jdbc.update("update " + table + " set status=?,update_time=current_timestamp where " + key + "=?", status, id));
+    }
+
+    private static int requireOne(int changed) {
         if (changed != 1) throw new ServiceException("状态保存失败，请刷新后重试");
         return changed;
     }

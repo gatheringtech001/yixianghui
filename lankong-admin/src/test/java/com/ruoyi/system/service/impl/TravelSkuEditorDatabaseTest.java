@@ -15,6 +15,10 @@ import com.ruoyi.system.mapper.AppGoodsEducationExtMapper;
 import com.ruoyi.system.mapper.AppGoodsRelatedMapper;
 import com.ruoyi.system.mapper.AppGoodsSkuMapper;
 import com.ruoyi.system.mapper.AppGoodsSkuOptionMapper;
+import com.ruoyi.system.mapper.ContentStatusMapper;
+import com.ruoyi.system.mapper.TalentCenterResourceMapper;
+import com.ruoyi.system.service.ContentStatusService;
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -34,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TravelSkuEditorDatabaseTest {
     private JdbcTemplate jdbc;
     private AppGoodsServiceImpl service;
+    private SqlSessionTemplate session;
 
     @BeforeEach void syntheticDatabase() throws Exception {
         DriverManagerDataSource ds = new DriverManagerDataSource(
@@ -71,15 +76,95 @@ class TravelSkuEditorDatabaseTest {
         factory.setDataSource(ds);
         factory.setConfiguration(config);
         factory.setTypeAliasesPackage("com.ruoyi.system.domain");
-        factory.setMapperLocations(Arrays.stream(new String[]{"AppGoods", "AppGoodsSku", "AppGoodsSkuOption", "AppGoodsRelated", "AppGoodsEducationExt"})
+        factory.setMapperLocations(Arrays.stream(new String[]{"AppGoods", "AppGoodsSku", "AppGoodsSkuOption",
+                        "AppGoodsRelated", "AppGoodsEducationExt", "ContentStatus", "TalentCenterResource"})
                 .map(name -> new ClassPathResource("mapper/system/" + name + "Mapper.xml")).toArray(ClassPathResource[]::new));
-        SqlSessionTemplate session = new SqlSessionTemplate(factory.getObject());
+        session = new SqlSessionTemplate(factory.getObject());
         service = new AppGoodsServiceImpl();
         ReflectionTestUtils.setField(service, "appGoodsMapper", session.getMapper(AppGoodsMapper.class));
         ReflectionTestUtils.setField(service, "appGoodsSkuMapper", session.getMapper(AppGoodsSkuMapper.class));
         ReflectionTestUtils.setField(service, "appGoodsRelatedMapper", session.getMapper(AppGoodsRelatedMapper.class));
         ReflectionTestUtils.setField(service, "appGoodsSkuOptionMapper", session.getMapper(AppGoodsSkuOptionMapper.class));
         ReflectionTestUtils.setField(service, "appGoodsEducationExtMapper", session.getMapper(AppGoodsEducationExtMapper.class));
+    }
+
+    @Test void newCourseWritesFallbackVipPriceAndPreservesExplicitVipPrice() {
+        AppGoods goods = course();
+        goods.setPrice(new BigDecimal("300.00"));
+        service.insertAppGoods(goods);
+        assertEquals(goods.getPrice(), service.selectAppGoodsByGoodsId(goods.getGoodsId()).getVipPrice());
+
+        AppGoods explicit = course();
+        explicit.setPrice(new BigDecimal("300.00"));
+        explicit.setVipPrice(new BigDecimal("280.00"));
+        service.insertAppGoods(explicit);
+        assertEquals(explicit.getVipPrice(), service.selectAppGoodsByGoodsId(explicit.getGoodsId()).getVipPrice());
+    }
+
+    @Test void updatingCourseResolvesLegacyVipPriceAndUsesPersistedValuesForPartialUpdates() {
+        jdbc.update("insert into app_goods(goods_id, goods_type, is_sku, status, price)"
+                + " values(30,'education',0,'1',300)");
+        AppGoods partial = new AppGoods();
+        partial.setGoodsId(30L);
+        partial.setGoodsName("课程新名称");
+        service.updateAppGoods(partial);
+        assertEquals(new BigDecimal("300.00"), service.selectAppGoodsByGoodsId(30L).getVipPrice());
+
+        partial.setPrice(new BigDecimal("320.00"));
+        partial.setVipPrice(BigDecimal.ZERO);
+        service.updateAppGoods(partial);
+        assertEquals(new BigDecimal("320.00"), service.selectAppGoodsByGoodsId(30L).getVipPrice());
+
+        partial.setVipPrice(new BigDecimal("270.00"));
+        service.updateAppGoods(partial);
+        partial.setPrice(new BigDecimal("340.00"));
+        partial.setVipPrice(null); // update omitted VIP; do not overwrite a stored custom price
+        service.updateAppGoods(partial);
+        assertEquals(new BigDecimal("270.00"), service.selectAppGoodsByGoodsId(30L).getVipPrice());
+    }
+
+    @Test void emptyPriceCannotPublishOnInsertOrPartialUpdate() {
+        AppGoods goods = course();
+        goods.setStatus("1");
+        assertEquals("上架前请填写大于 0 的价格", assertThrows(ServiceException.class,
+                () -> service.insertAppGoods(goods)).getMessage());
+        assertNull(goods.getGoodsId());
+
+        goods.setStatus("0");
+        service.insertAppGoods(goods);
+        AppGoods publish = new AppGoods();
+        publish.setGoodsId(goods.getGoodsId());
+        publish.setStatus("1");
+        assertEquals("上架前请填写大于 0 的价格", assertThrows(ServiceException.class,
+                () -> service.updateAppGoods(publish)).getMessage());
+        assertEquals("0", service.selectAppGoodsByGoodsId(goods.getGoodsId()).getStatus());
+    }
+
+    private AppGoods course() {
+        AppGoods goods = new AppGoods();
+        goods.setGoodsType("education");
+        goods.setGoodsName("合成课程");
+        goods.setIsSku(0);
+        goods.setStatus("0");
+        goods.setEducationExt(new AppGoodsEducationExt());
+        return goods;
+    }
+
+    @Test void statusMappersWriteDefaultVipPriceWithoutBreakingCompareAndSet() {
+        jdbc.update("insert into app_goods(goods_id, goods_type, is_sku, status, price)"
+                + " values(30,'education',0,'0',300)");
+        ContentStatusService content = new ContentStatusService(session.getMapper(ContentStatusMapper.class),
+                session.getMapper(AppGoodsMapper.class));
+        assertEquals(1, content.updateGoods(30L, "1"));
+        assertEquals(new BigDecimal("300.00"), service.selectAppGoodsByGoodsId(30L).getVipPrice());
+
+        TalentCenterResourceMapper talent = session.getMapper(TalentCenterResourceMapper.class);
+        assertEquals(0, talent.updateGoodsStatus(30L, "0", "1", new BigDecimal("200.00")));
+        assertEquals(1, talent.updateGoodsStatus(30L, "1", "0", null));
+        assertEquals(new BigDecimal("300.00"), service.selectAppGoodsByGoodsId(30L).getVipPrice());
+        jdbc.update("update app_goods set vip_price=null where goods_id=30");
+        assertEquals(1, talent.updateGoodsStatus(30L, "0", "1", new BigDecimal("300.00")));
+        assertEquals(new BigDecimal("300.00"), service.selectAppGoodsByGoodsId(30L).getVipPrice());
     }
 
     @Test void updatePersistsExplicitRanksAndZeroInventory() {
@@ -202,6 +287,7 @@ class TravelSkuEditorDatabaseTest {
         AppGoods draft = hotel();
         draft.setGoodsCover("/profile/source.jpg");
         draft.setGoodsImages("/profile/banner.jpg");
+        draft.setIsSku(1);
         draft.setStatus("1");
         draft.setViewCount(0L);
         draft.setDeptId(3L);

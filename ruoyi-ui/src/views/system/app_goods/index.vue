@@ -219,12 +219,13 @@
         <!-- 多规格编辑处-end -->
 
         <!-- 单规格编辑处-start -->
-        <el-card v-if="form.isSku === 0 || isEducationGoods" style="margin-bottom: 20px;">
-          <el-form-item label="价格" prop="price">
-            <el-input v-model="form.price" placeholder="请输入价格" />
+        <el-card v-if="isSingleSku" style="margin-bottom: 20px;">
+          <el-form-item label="价格" prop="price" required>
+            <el-input :value="form.price" @input="handlePriceInput" placeholder="请输入大于 0 的价格" />
           </el-form-item>
           <el-form-item label="会员价格" prop="vipPrice">
-            <el-input v-model="form.vipPrice" placeholder="请输入会员价格" />
+            <el-input :value="form.vipPrice" @input="handleVipPriceInput" placeholder="留空则默认与价格一致" />
+            <div class="el-form-item__tip">默认与价格同步，也可单独设置。</div>
           </el-form-item>
           <el-form-item label="单位" prop="unit">
             <el-input v-model="form.unit" :placeholder="isEducationGoods ? '如：期' : '请输入单位'" />
@@ -257,17 +258,17 @@
             </el-col>
             <el-col :span="12">
               <el-form-item label="课次">
-                <el-input-number v-model="form.educationExt.lessonCount" :min="1" controls-position="right" style="width: 100%;" />
+                <el-input v-model.number="form.educationExt.lessonCount" type="number" placeholder="如：10" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
-              <el-form-item label="班级上限">
-                <el-input-number v-model="form.educationExt.classSizeMax" :min="1" controls-position="right" style="width: 100%;" />
+              <el-form-item label="班级上限" required>
+                <el-input v-model.number="form.educationExt.classSizeMax" type="number" placeholder="请填写实际可报名人数" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="开班下限">
-                <el-input-number v-model="form.educationExt.classSizeMin" :min="1" controls-position="right" style="width: 100%;" />
+                <el-input v-model.number="form.educationExt.classSizeMin" type="number" placeholder="选填，须不超过班级上限" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -670,6 +671,7 @@
 import { exportQuery } from '@/utils/guanjia.mjs'
 import { listApp_goods, getApp_goods, delApp_goods, addApp_goods, updateApp_goods, changeGoodsPublication, changeEducationSignup } from "@/api/system/app_goods";
 import { createListingCopy, submitListingCopy } from '@/utils/listing-copy.mjs'
+import { defaultVipPrice, goodsPricingError, isPositivePrice, isSingleSkuGoods } from '@/utils/goods-pricing.mjs'
 import ListingPreview from '@/components/ListingPreview'
 import EducationSignupStatus from './EducationSignupStatus.vue'
 import TravelSkuTable from './TravelSkuTable.vue'
@@ -811,6 +813,7 @@ export default {
       form: {
         features: {}
       },
+      vipPriceCustomized: false,
       // 特色标签页配置
       featureTabs: {},
       showAddFeatureDialog: false,
@@ -875,6 +878,9 @@ export default {
     },
     isEducationGoods() {
       return this.form.goodsType === 'education';
+    },
+    isSingleSku() {
+      return isSingleSkuGoods(this.form)
     },
     isTravelSkuEditor() {
       return this.form.goodsType === 'hotel';
@@ -970,14 +976,37 @@ export default {
         this.editorLoading = false
       }
     },
+    handlePriceInput(price) {
+      this.$set(this.form, 'price', price)
+      if (!this.vipPriceCustomized && isPositivePrice(price)) {
+        this.$set(this.form, 'vipPrice', price)
+      }
+    },
+    handleVipPriceInput(vipPrice) {
+      this.$set(this.form, 'vipPrice', vipPrice)
+      this.vipPriceCustomized = isPositivePrice(vipPrice) && Number(vipPrice) !== Number(this.form.price)
+    },
+    preparePricing() {
+      const error = goodsPricingError(this.form)
+      if (error) {
+        this.previewVisible = false
+        this.editSection = 'pricing'
+        this.$modal.msgError(error)
+        return false
+      }
+      if (this.isSingleSku) this.$set(this.form, 'vipPrice', defaultVipPrice(this.form.price, this.form.vipPrice))
+      return true
+    },
     preparePreview() {
       this.$refs.form.validate((valid, fields) => {
         if (!valid) {
           const field = Object.keys(fields || {})[0]
-          const pricing = ['price', 'vipPrice', 'stock', 'unit', 'isSku', 'isFree', 'maxCount', 'activityTime', 'signEndTime', 'activityEndTime', 'address']
+          const pricing = ['price', 'vipPrice', 'stock', 'unit', 'isSku']
           this.editSection = pricing.includes(field) ? 'pricing' : 'basic'
+          if (field === 'price') this.preparePricing()
           return
         }
+        if (!this.preparePricing()) return
         if (this.isTravelSkuEditor && this.form.isSku === 1) {
           const skuError = travelSkuValidation(this.skuList, this.form.optionList)
           if (skuError) {
@@ -1590,6 +1619,7 @@ export default {
     // 表单重置
     reset() {
       this.copyMode = false;
+      this.vipPriceCustomized = false;
       this.initialPublicationStatus = '0';
       this.form = {
         goodsId: null,
@@ -1602,6 +1632,7 @@ export default {
         description: null,
         tags: null,
         price: null,
+        vipPrice: null,
         unit: null,
         specifications: null,
         stock: null,
@@ -1610,7 +1641,7 @@ export default {
         isHot: null,
         attrIds: null,
         attrValues: null,
-        isSku: null,
+        isSku: 0,
         awardType: null,
         awardParentRatio: null,
         awardGrandParentRatio: null,
@@ -1721,6 +1752,9 @@ export default {
         this.form = detail
         this.initialPublicationStatus = String(detail.status)
         if (this.isEducationGoods) this.applyEducationDefaults()
+        if (this.isSingleSku) {
+          this.handleVipPriceInput(defaultVipPrice(this.form.price, this.form.vipPrice))
+        }
         this.skuList = (detail.optionList || []).map(sku => this.normalizeSkuStatus(sku))
         if (Array.isArray(detail.features)) {
           const featureList = detail.features
@@ -1757,6 +1791,7 @@ export default {
     /** 提交按钮 */
     commitForm() {
       if (this.saving) return;
+      if (!this.preparePricing()) return
       this.$refs["form"].validate(valid => {
         if (valid && !this.saving) {
           const travelSkus = this.isTravelSkuEditor && this.form.isSku === 1

@@ -1,3 +1,5 @@
+import { defaultVipPrice, isSingleSkuGoods } from './goods-pricing.mjs'
+
 // Copy only reusable fields from the listing DTOs, never the source's audit or identity fields.
 // URL fields are references; copying a listing does not copy or delete files.
 const fields = {
@@ -32,6 +34,7 @@ export function createListingCopy(kind, source) {
   draft[label] = Array.from(draft[label] || '').slice(0, limit - suffix.length).join('') + suffix
   draft.status = '0'
   if (kind === 'goods') {
+    if (isSingleSkuGoods(draft)) draft.vipPrice = defaultVipPrice(draft.price, draft.vipPrice)
     draft.saleCount = 0
     draft.viewCount = 0
     const skus = source.optionList || []
@@ -54,6 +57,11 @@ export function createListingCopy(kind, source) {
     draft.features = Array.isArray(source.features) ? source.features.map(row => pick(row, 'feature'))
       : JSON.parse(JSON.stringify(source.features || {}))
     draft.educationExt = source.educationExt ? pick(source.educationExt, 'education') : null
+    // One seat may have come from the old input's implicit clamp. Confirm capacity
+    // afresh for a new course; an ordinary edit still retains the actual saved value.
+    if (draft.goodsType === 'education' && Number(draft.educationExt?.classSizeMax) === 1) {
+      draft.educationExt.classSizeMax = null
+    }
   } else if (kind === 'activity') {
     draft.signCount = 0
     draft.viewCount = 0

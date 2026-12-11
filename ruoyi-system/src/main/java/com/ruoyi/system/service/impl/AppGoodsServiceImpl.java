@@ -1,5 +1,6 @@
 package com.ruoyi.system.service.impl;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -17,6 +18,7 @@ import com.ruoyi.system.domain.AppGoodsRelated;
 import com.ruoyi.system.domain.AppGoodsSku;
 import com.ruoyi.system.domain.AppGoodsSkuOption;
 import com.ruoyi.system.domain.AppGoodsEducationExt;
+import com.ruoyi.system.domain.GoodsSalePrice;
 import com.ruoyi.system.domain.vo.AppGoodsVo;
 import com.ruoyi.system.mapper.AppGoodsRelatedMapper;
 import com.ruoyi.system.mapper.AppGoodsSkuMapper;
@@ -116,6 +118,7 @@ public class AppGoodsServiceImpl implements IAppGoodsService
     public int insertAppGoods(AppGoods appGoods)
     {
         validateNewSkuLinks(appGoods.getOptionList());
+        prepareSalePrice(appGoods, null);
         appGoods.setGoodsId(null);
         appGoods.setCreateTime(DateUtils.getNowDate());
         int inserted = appGoodsMapper.insertAppGoods(appGoods);
@@ -146,6 +149,11 @@ public class AppGoodsServiceImpl implements IAppGoodsService
     @Transactional
     public int updateAppGoods(AppGoods appGoods)
     {
+        // This existing mapper query locks by goods ID, regardless of type. Use the same
+        // row lock as quick publication so a partial PUT can't validate against stale prices.
+        AppGoods previous = appGoodsMapper.selectRetailGoodsForUpdate(appGoods.getGoodsId());
+        if (previous == null) return 0;
+        prepareSalePrice(appGoods, previous);
         int retint = appGoodsMapper.updateAppGoods(appGoods);
         saveSkus(appGoods, false);
         removeTravelSkus(appGoods);
@@ -162,6 +170,33 @@ public class AppGoodsServiceImpl implements IAppGoodsService
         }
         saveEducationExt(appGoods);
         return retint;
+    }
+
+    private static void prepareSalePrice(AppGoods changes, AppGoods previous) {
+        Integer isSku = changes.getIsSku();
+        if (isSku == null && previous != null) isSku = previous.getIsSku();
+        if (Integer.valueOf(1).equals(isSku)) return;
+
+        BigDecimal price = changes.getPrice();
+        String status = changes.getStatus();
+        BigDecimal vipPrice = changes.getVipPrice();
+        if (previous != null) {
+            if (price == null) price = previous.getPrice();
+            if (status == null) status = previous.getStatus();
+            if (vipPrice == null) {
+                vipPrice = previous.getVipPrice();
+                // Preserve an omitted custom price on a partial update, but follow regular
+                // price changes when the persisted VIP price was the old default.
+                if (vipPrice != null && previous.getPrice() != null
+                        && vipPrice.compareTo(previous.getPrice()) == 0 && changes.getPrice() != null) {
+                    vipPrice = null;
+                }
+            }
+        }
+        if ("1".equals(status)) GoodsSalePrice.requirePublishedPrice(price);
+        if (!GoodsSalePrice.isPositive(vipPrice) && GoodsSalePrice.isPositive(price)) {
+            changes.setVipPrice(GoodsSalePrice.defaultVipPrice(price, vipPrice));
+        }
     }
 
     // A POST can only link a child to a new parent in the same request, never to a
