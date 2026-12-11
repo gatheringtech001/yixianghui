@@ -17,7 +17,6 @@ import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.controller.BaseController;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.enums.BusinessType;
-import com.ruoyi.common.utils.poi.ExcelUtil;
 import com.ruoyi.common.core.page.TableDataInfo;
 
 /**
@@ -31,6 +30,12 @@ import com.ruoyi.common.core.page.TableDataInfo;
 @Api(tags = "商品订单管理")
 public class AppGoodsOrderController extends BaseController
 {
+    @Autowired
+    private AdminMiniProgramNicknames miniProgramNicknames;
+
+    @Autowired
+    private GoodsOrderExport goodsOrderExport;
+
     @Autowired
     private com.ruoyi.system.service.impl.RetailOrderStore retailOrderStore;
     @Autowired
@@ -56,7 +61,9 @@ public class AppGoodsOrderController extends BaseController
     {
         startPage();
         List<AppGoodsOrder> list = appGoodsOrderService.selectAppGoodsOrderList(appGoodsOrder);
-        return getDataTable(list);
+        TableDataInfo response = getDataTable(list);
+        response.setRows(miniProgramNicknames.rows(list, AppGoodsOrder::getUserId));
+        return response;
     }
 
     /**
@@ -70,8 +77,7 @@ public class AppGoodsOrderController extends BaseController
     public void export(HttpServletResponse response, AppGoodsOrder appGoodsOrder)
     {
         List<AppGoodsOrder> list = appGoodsOrderService.selectAppGoodsOrderList(appGoodsOrder);
-        ExcelUtil<AppGoodsOrder> util = new ExcelUtil<AppGoodsOrder>(AppGoodsOrder.class);
-        util.exportExcel(response, list, "商品订单数据");
+        GoodsOrderExport.fullWorkbook().exportExcel(response, goodsOrderExport.fullRows(list), "商品订单数据");
     }
 
     /**
@@ -85,7 +91,9 @@ public class AppGoodsOrderController extends BaseController
     {
         AppGoodsOrder appGoodsOrder = appGoodsOrderService.selectAppGoodsOrderByOrderId(orderId);
         if (appGoodsOrder != null) {
-            appGoodsOrder.setAddressInfo(userAddressService.selectAppUserAddressByAddressId(appGoodsOrder.getAddressId()));
+            if (appGoodsOrder.getAddressId() != null && appGoodsOrder.getAddressId() > 0) {
+                appGoodsOrder.setAddressInfo(userAddressService.selectAppUserAddressByAddressId(appGoodsOrder.getAddressId()));
+            }
             AppGoodsOrderDetail detailWhere = new AppGoodsOrderDetail();
             detailWhere.setOrderId(orderId);
             appGoodsOrder.setOrderDetailList(orderDetailService.selectAppGoodsOrderDetailList(detailWhere));
@@ -94,7 +102,7 @@ public class AppGoodsOrderController extends BaseController
             appGoodsOrder.setOrderAfterList(orderAfterService.selectAppGoodsOrderAfterList(afterWhere));
         }
         retailOrderStore.enrich(appGoodsOrder);
-        return success(appGoodsOrder);
+        return success(miniProgramNicknames.goodsOrderDetail(appGoodsOrder));
     }
 
     /**

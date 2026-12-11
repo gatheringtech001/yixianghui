@@ -1,5 +1,6 @@
 package com.ruoyi.system.mapper;
 
+import java.math.BigDecimal;
 import org.apache.ibatis.annotations.Param;
 
 /**
@@ -7,7 +8,8 @@ import org.apache.ibatis.annotations.Param;
  */
 public interface ContentStatusMapper
 {
-    int updateGoodsStatus(@Param("id") Long id, @Param("status") String status);
+    int updateGoodsStatus(@Param("id") Long id, @Param("status") String status,
+            @Param("vipPriceToBackfill") BigDecimal vipPriceToBackfill);
 
     int updateActivityStatus(@Param("id") Long id, @Param("status") String status);
 

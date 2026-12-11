@@ -162,6 +162,7 @@
       </el-table-column>
       <el-table-column label="操作" align="center" class-name="small-padding fixed-width">
         <template slot-scope="scope">
+          <el-button size="mini" type="text" icon="el-icon-view" @click="viewReceipt(scope.row.logId)" v-hasPermi="['system:app_pay_log:query']">查看</el-button>
           <el-button
             size="mini"
             type="text"
@@ -243,14 +244,17 @@
         <el-button @click="cancel">取 消</el-button>
       </div>
     </el-dialog>
+    <receipt-dialog ref="receipt" @loaded="receiptSeen" />
   </div>
 </template>
 
 <script>
+import ReceiptDialog from '@/components/AdminTodos/ReceiptDialog'
 import { listApp_pay_log, getApp_pay_log, delApp_pay_log, addApp_pay_log, updateApp_pay_log } from "@/api/system/app_pay_log";
 
 export default {
   name: "App_pay_log",
+  components: { ReceiptDialog },
   dicts: ['common_is_not', 'pay_type'],
   data() {
     return {
@@ -306,6 +310,8 @@ export default {
     this.getList();
   },
   methods: {
+    viewReceipt(id) { this.$refs.receipt.show(String(id)) },
+    receiptSeen(id) { this.$store.dispatch('adminTodos/seen', { kind: 'payment', id }) },
     /** 查询支付记录列表 */
     getList() {
       this.loading = true;

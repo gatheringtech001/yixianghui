@@ -12,6 +12,8 @@ import com.ruoyi.system.domain.AppGoods;
 public interface AppGoodsMapper
 {
     AppGoods selectRetailGoodsForUpdate(Long goodsId);
+
+    Long selectEducationGoodsIdForUpdate(Long goodsId);
     /**
      * 查询商品
      * 

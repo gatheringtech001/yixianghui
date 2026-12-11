@@ -1,6 +1,7 @@
 package com.ruoyi.system.mapper;
 
 import java.util.List;
+import org.apache.ibatis.annotations.Param;
 import com.ruoyi.system.domain.AppGoodsSkuOption;
 
 /**
@@ -58,4 +59,6 @@ public interface AppGoodsSkuOptionMapper
      * @return 结果
      */
     public int deleteAppGoodsSkuOptionByOptionIds(Long[] optionIds);
+
+    int deleteOptionsForSku(@Param("goodsId") Long goodsId, @Param("skuId") Long skuId);
 }

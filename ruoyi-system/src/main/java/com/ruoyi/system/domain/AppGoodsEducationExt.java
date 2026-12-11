@@ -1,6 +1,9 @@
 package com.ruoyi.system.domain;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.ruoyi.common.core.domain.BaseEntity;
 
 /**
@@ -34,6 +37,8 @@ public class AppGoodsEducationExt extends BaseEntity
 
     @JsonFormat(pattern = "yyyy-MM-dd")
     private String signupEnd;
+
+    private Boolean signupClosed;
 
     private String materialNote;
 
@@ -147,6 +152,35 @@ public class AppGoodsEducationExt extends BaseEntity
     public void setSignupEnd(String signupEnd)
     {
         this.signupEnd = signupEnd;
+    }
+
+    public Boolean getSignupClosed()
+    {
+        return signupClosed;
+    }
+
+    public void setSignupClosed(Boolean signupClosed)
+    {
+        this.signupClosed = signupClosed;
+    }
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public String getSignupPhase()
+    {
+        return signupPhaseOn(LocalDate.now(ZoneId.of("Asia/Shanghai")));
+    }
+
+    String signupPhaseOn(LocalDate today)
+    {
+        if (signupEnd != null && !signupEnd.isEmpty()) {
+            if (today.isAfter(LocalDate.parse(signupEnd))) return "closed";
+        } else if (Boolean.TRUE.equals(signupClosed)) {
+            return "closed";
+        }
+        if (signupStart != null && !signupStart.isEmpty() && today.isBefore(LocalDate.parse(signupStart))) {
+            return "not_start";
+        }
+        return "open";
     }
 
     public String getMaterialNote()

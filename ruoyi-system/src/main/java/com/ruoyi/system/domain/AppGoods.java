@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.lang3.builder.ToStringBuilder;
 import org.apache.commons.lang3.builder.ToStringStyle;
 import com.ruoyi.common.annotation.Excel;
@@ -137,6 +138,13 @@ public class AppGoods extends BaseEntity
     @Excel(name = "销量")
     private Long saleCount;
 
+    /** 已付款且仍有效的课程报名人次（只读统计，不含未付款占位）。 */
+    private Long paidSignupCount;
+
+    public Long getPaidSignupCount() { return paidSignupCount; }
+
+    public void setPaidSignupCount(Long paidSignupCount) { this.paidSignupCount = paidSignupCount; }
+
     /** 商品状态 */
     @Excel(name = "商品状态")
     private String status;
@@ -145,6 +153,9 @@ public class AppGoods extends BaseEntity
     private String deptIds;
 
     private List<AppGoodsSku> optionList = new ArrayList();
+    /** Explicit removal requests from the travel SKU editor; omitted rows are not deletions. */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private List<Long> removedSkuIds;
     private List<AppGoodsRelated> features = new ArrayList();
     /** 老年教育扩展信息（goodsType=education 时使用） */
     private AppGoodsEducationExt educationExt;
@@ -469,6 +480,10 @@ public class AppGoods extends BaseEntity
     public void setOptionList(List<AppGoodsSku> optionList) {
         this.optionList = optionList;
     }
+
+    public List<Long> getRemovedSkuIds() { return removedSkuIds; }
+
+    public void setRemovedSkuIds(List<Long> removedSkuIds) { this.removedSkuIds = removedSkuIds; }
 
     public List<AppGoodsRelated> getFeatures() {
         return features;

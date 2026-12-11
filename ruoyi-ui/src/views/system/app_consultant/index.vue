@@ -1,5 +1,7 @@
 <template>
   <div class="app-container">
+    <el-alert title="达人自主加入申请自动审核通过" type="info" :closable="false" show-icon
+      description="小程序用户同意加入条款并提交姓名、手机号后，自动登记为已通过。申请和条款版本记录在备注中；历史待审记录不会批量变更，用户重新提交后按新规则处理。" style="margin-bottom: 16px" />
     <el-form :model="queryParams" ref="queryForm" size="small" :inline="true" v-show="showSearch" label-width="68px">
       <el-form-item label="顾问编号" prop="consultantNo">
         <el-input
@@ -241,6 +243,8 @@
 
 <script>
 import { listApp_consultant, getApp_consultant, delApp_consultant, addApp_consultant, updateApp_consultant } from "@/api/system/app_consultant";
+import adminTodoDetail from '@/mixins/adminTodoDetail'
+import { checkPermi } from '@/utils/permission'
 import Treeselect from "@riophae/vue-treeselect";
 import "@riophae/vue-treeselect/dist/vue-treeselect.css";
 import { listDept } from "@/api/system/dept";
@@ -248,6 +252,7 @@ import {getToken} from "@/utils/auth";
 
 export default {
   name: "App_consultant",
+  mixins: [adminTodoDetail('consultant')],
   dicts: ['consultant_status'],
   components: {
     Treeselect
@@ -268,6 +273,7 @@ export default {
       total: 0,
       // 康养顾问表格数据
       app_consultantList: [],
+      consultantRequest: 0,
       // 弹出层标题
       title: "",
       // 是否显示弹出层
@@ -398,14 +404,20 @@ export default {
       this.title = "添加康养顾问";
     },
     /** 修改按钮操作 */
+    openTodoDetail(id) {
+      if (checkPermi(['system:app_consultant:edit'])) return this.handleUpdate({ consultantId: id })
+    },
     handleUpdate(row) {
       this.reset();
       this.getDeptTreeselect();
       const consultantId = row.consultantId || this.ids
-      getApp_consultant(consultantId).then(response => {
+      const current = ++this.consultantRequest
+      return getApp_consultant(consultantId).then(response => {
+        if (!response.data || current !== this.consultantRequest || this.$route.path !== '/customer/app_consultant') return
         this.form = response.data;
         this.open = true;
         this.title = "修改康养顾问";
+        this.recordTodoSeen(this.form.consultantId)
       });
     },
     /** 提交按钮 */
@@ -414,12 +426,14 @@ export default {
         if (valid) {
           if (this.form.consultantId != null) {
             updateApp_consultant(this.form).then(response => {
+              this.$store.dispatch('adminTodos/refresh')
               this.$modal.msgSuccess("修改成功");
               this.open = false;
               this.getList();
             });
           } else {
             addApp_consultant(this.form).then(response => {
+              this.$store.dispatch('adminTodos/refresh')
               this.$modal.msgSuccess("新增成功");
               this.open = false;
               this.getList();

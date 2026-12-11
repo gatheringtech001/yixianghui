@@ -1,5 +1,5 @@
 <template>
-	<view class="page_view">
+	<view :class="displayModeClass" class="page_view">
 		<view class="page_head_view">
 		</view>
 		<view class="page_body_view">
@@ -10,7 +10,7 @@
 					<view class="base_desc_view">{{hotelData.desc}}</view>
 				</view>
 			</view>
-			<view class="body_date_view" @click="popupDate.show = true">
+			<view class="body_date_view" @click="selectDateFn">
 				<view class="date_start_view">
 					<view class="text_view">入住日期</view>
 					<view class="date_view">{{reserveData.checkInDate}}</view>
@@ -24,21 +24,24 @@
 					<view class="date_view">{{reserveData.checkOutDate}}</view>
 				</view>
 			</view>
+			<view class="combo_text_view">{{ selectedTravelPolicyText }}</view>
+			<view v-if="selectionError" class="combo_text_view" style="color: #701018">{{ selectionError }}</view>
 			<view class="body_combo_view">
 				<view class="combo_title_view">
 					<view class="title_text_view">
 						选择供餐套餐
 					</view>
-					<view class="title_price_view">
-						<text>￥<text>{{comboList[comboIndex].price}}</text></text>/人/天
+					<view class="title_price_view" v-if="includedMeals">{{ metadataMealPresentation.title }}</view>
+					<view class="title_price_view" v-else>
+						<text>￥<text>{{currentCombo.price}}</text></text>/人/天
 					</view>
 				</view>
 				<view class="combo_list_view">
 					<view class="combo_item_view" :class="comboIndex == index ? 'combo_select' : ''"
-						v-for="(item, index) in comboList" :key="index" @click="comboIndex = index">
+						v-for="(item, index) in availableCombos" :key="index" @click="comboIndex = index">
 						{{item.name}}
 					</view>
-					<view class="combo_hint_view" v-if="comboList.length === 1">
+					<view class="combo_hint_view" v-if="availableCombos.length === 1">
 						默认供餐方案，无需额外选择
 					</view>
 				</view>
@@ -46,9 +49,7 @@
 					供餐地址：<text>基地餐厅</text>
 				</view>
 				<view class="combo_text_view">
-					共{{reserveData.day*reserveData.peopleNumber}}份早餐，
-					{{comboIndex==2?reserveData.day*reserveData.peopleNumber:0}}份中餐，
-					{{comboIndex!=0?reserveData.day*reserveData.peopleNumber:0}}份晚餐。
+					{{ mealDescription }}
 				</view>
 			</view>
 			<view class="body_combo_view">
@@ -57,6 +58,7 @@
 						预定信息
 					</view>
 				</view>
+				<view class="combo_text_view">每间套餐￥{{ skuPrice }}，最多{{ roomCapacity }}人/间；人数不足仍按整间计价。</view>
 				<view class="combo_row_view">
 					订几间房：<u-number-box v-model="reserveData.roomNumber" :min="1" disabled-input :input-width="200"
 						:input-height="60" @change="onRoomNumberChange"></u-number-box>
@@ -77,7 +79,19 @@
 					<text>逸享荟管家方便联系到您</text>
 				</view>
 				<view class="combo_text_view">
-					<text>不占床位人员不记人数，1间房最多入住2人。</text>
+					<text>不占床位人员不记人数，1间房最多入住{{ roomCapacity }}人。</text>
+				</view>
+			</view>
+			<view v-if="eligibilityNotice" class="body_combo_view">
+				<view class="combo_title_view">
+					<view class="title_text_view">入住资格（自我声明）</view>
+				</view>
+				<view class="combo_text_view">{{ eligibilityNotice }}</view>
+				<view class="body_agreement_view" @click="travelEligibilityConfirmed = !travelEligibilityConfirmed">
+					<view class="agreement-check" @click.stop>
+						<u-checkbox v-model="travelEligibilityConfirmed"></u-checkbox>
+					</view>
+					<text class="agreement-text" style="flex: 1">我确认本次入住符合上述资格条件（自我声明，非年龄核验）</text>
 				</view>
 			</view>
 			<view class="body_agreement_view" @click="isReadingAgreement = !isReadingAgreement">
@@ -111,15 +125,20 @@
 			:safe-area-inset-bottom="true"
 		>
 			<view class="popup_view">
-				<view class="popup_title_view">选择天数</view>
+				<view class="popup_title_view">选择入住日期 · {{reserveData.day}}晚</view>
 				<!-- 小程序 view 的 overflow 滚动不稳定，用 scroll-view 保证可滚 -->
-				<scroll-view scroll-y="true" class="popup_calendar_view" :show-scrollbar="false">
+				<scroll-view scroll-y="true" class="popup_calendar_view" :show-scrollbar="false" :scroll-top="calendarScrollTop">
 					<Calendar ref="CalendarRef" :is-show="true" :isFixed="false" :price="calendarPriceText"
+						:focusMonthId="calendarFocusId" @monthFocus="onCalendarMonthFocus"
+						:dailyPrices="customNight ? null : calendarRateData.prices" :initMonth="calendarRateData.count"
+						:betweenStart="calendarRateData.first" :betweenEnd="calendarRateData.end"
 						:startDate="reserveData.checkInDate" :endDate="reserveData.checkOutDate" :fixedEnd="true" :mode="2"
 						themeColor="#701018" @callback="calendarCallBackFn" @calendarClick="calendarClickFn" />
 				</scroll-view>
 				<view class="popup_button_view">
-					<view class="button_confirm_view" @click="popupDate.show = false">
+					<view v-if="!selectionError">{{calendarPriceText}}/晚 · {{reserveData.day}}晚合计 ￥{{skuPrice}}</view>
+					<view v-if="selectionError" style="color: #701018">{{ selectionError }}</view>
+					<view class="button_confirm_view" @click="confirmFn">
 						确认{{`${reserveData.day+1}天${reserveData.day}晚`}}
 					</view>
 				</view>
@@ -171,7 +190,9 @@
 	import {
 		getNoticeInfo
 	} from '@/api/system/notice'
-	import { formatCalendarPrice, resolveCalendarUnitPrice } from '@/utils/travelPresentation'
+	import { formatCalendarPrice, resolveCalendarUnitPrice, travelPriceUnit, sanitizeTravelCustomerText } from '@/utils/travelPresentation'
+	import { groupTravelRates, resolveTravelRate, buildTravelRateCalendar } from '@/utils/travelRates'
+	import { readTravelPackage, supportsCustomNights, travelCapacity, travelMealPresentation, travelPolicyText, validateTravelSelection } from '@/utils/travelPolicy'
 	export default {
 		components: {
 			Calendar
@@ -215,31 +236,10 @@
 					}
 				], // 套餐数据集合
 				comboIndex: 0, // 套餐选中的下标
-				skuList: [{
-					    skuId: null,
-						skuSeqNo: null,
-						day: 3,
-						price: 312
-					},
-					{
-						skuId: null,
-						skuSeqNo: null,
-						day: 6,
-						price: 600
-					},
-					{
-						skuId: null,
-						skuSeqNo: null,
-						day: 14,
-						price: 1386
-					},
-					{
-						skuId: null,
-						skuSeqNo: null,
-						day: 29,
-						price: 2581
-					}
-				], // sku数据集合
+				skuList: [],
+				calendarFocusId: '',
+				calendarScrollTop: 0,
+				goodsLoaded: false,
 				skuPrice: 0, // sku选中的价格（整段住宿房价，未乘房间数）
 				nightPrice: 0, // 自选晚数：每晚单价
 				selSkuId: undefined,
@@ -250,6 +250,7 @@
 				customNight: false, // 自选晚数下单
 				standardSkuList: [], // skuType=200 标准房型
 				isReadingAgreement: false, // 是否阅读协议
+				travelEligibilityConfirmed: false, // 独立的入住资格自我声明，不代表年龄核验
 				popupPrice: {
 					show: false,
 				},
@@ -263,8 +264,54 @@
 			}
 		},
 		computed: {
+			selectedRateFamily() {
+				const selected = this.selectedTravelPackage
+				const siblings = this.skuList.filter(s => Number(s.parSkuId) === Number(selected.parSkuId)
+					&& Number(s.skuSeqNo) === Number(selected.skuSeqNo))
+				return groupTravelRates(siblings).find(g => g.variants.some(s => s.skuId === selected.skuId)) || { variants: [] }
+			},
+			calendarRateData() {
+				const today = this.formatDate(new Date())
+				if (this.customNight) return { first: today, end: '', prices: {}, count: 6 }
+				return buildTravelRateCalendar(this.selectedRateFamily.variants, this.reserveData.day, this.selSkuSeqNo, today)
+			},
+			selectedTravelPackage() {
+				return this.skuList.find(item => Number(item.skuId) === Number(this.selSkuId)
+					&& Number(item.skuSeqNo) === Number(this.selSkuSeqNo)) || {}
+			},
+			includedMeals() {
+				return (this.selectedTravelPackage.travelPolicy || {}).includedMeals || ''
+			},
+			metadataMealPresentation() {
+				return travelMealPresentation(this.includedMeals)
+			},
+			eligibilityNotice() {
+				return (this.selectedTravelPackage.travelPolicy || {}).eligibilityNotice || ''
+			},
+			eligibilityConfirmationError() {
+				return this.eligibilityNotice && this.travelEligibilityConfirmed !== true ? '请确认入住资格自我声明' : ''
+			},
+			availableCombos() {
+				return this.includedMeals ? [{ comboId: null, name: this.includedMeals, price: 0 }] : this.comboList
+			},
 			currentCombo() {
-				return this.comboList[this.comboIndex] || this.comboList[0] || { price: 0 }
+				return this.availableCombos[this.comboIndex] || this.availableCombos[0] || { price: 0 }
+			},
+			roomCapacity() {
+				return travelCapacity(this.selectedTravelPackage.travelPolicy)
+			},
+			selectedTravelPolicyText() {
+				return travelPolicyText(this.selectedTravelPackage.travelPolicy)
+			},
+			selectionError() {
+				if (!this.goodsLoaded) return '正在加载套餐，请稍候'
+				if (!this.selSkuId) return this.customNight ? '该房型不支持自选晚数，请返回重新选择' : '未匹配到有效套餐，请返回重新选择'
+				return validateTravelSelection({ ...this.selectedTravelPackage, ...this.reserveData, nights: this.reserveData.day })
+			},
+			mealDescription() {
+				const count = this.reserveData.day * this.reserveData.peopleNumber
+				if (this.includedMeals) return this.metadataMealPresentation.description
+				return `共${count}份早餐，${this.comboIndex === 2 ? count : 0}份中餐，${this.comboIndex !== 0 ? count : 0}份晚餐。`
 			},
 			calendarPriceText() {
 				const unitPrice = resolveCalendarUnitPrice({
@@ -272,10 +319,12 @@
 					total: this.skuPrice,
 					nights: this.reserveData.day
 				})
-				return formatCalendarPrice(unitPrice)
+				const selected = this.skuList.find(item => Number(item.skuId) === Number(this.selSkuId)
+					&& Number(item.skuSeqNo) === Number(this.selSkuSeqNo))
+				return formatCalendarPrice(unitPrice, selected && selected.priceUnit)
 			},
 			mealUnitPrice() {
-				return Number(this.currentCombo.price) || 0
+				return this.includedMeals ? 0 : Number(this.currentCombo.price) || 0
 			},
 			roomFee() {
 				const unit = Number(this.skuPrice) || 0
@@ -301,7 +350,7 @@
 			},
 			maxPeopleNumber() {
 				const rooms = Number(this.reserveData.roomNumber) || 1
-				return Math.max(rooms * 2, 1)
+				return Math.max(rooms * this.roomCapacity, 1)
 			}
 		},
 		onLoad(e) {
@@ -326,27 +375,17 @@
 			}
 		},
 		methods: {
+			onCalendarMonthFocus(top) {
+				this.calendarScrollTop = top + 1
+				this.$nextTick(() => { this.calendarScrollTop = top })
+			},
 			onRoomNumberChange() {
 				const maxPeople = this.maxPeopleNumber
 				if (Number(this.reserveData.peopleNumber) > maxPeople) {
 					this.reserveData.peopleNumber = maxPeople
 				}
 			},
-			parseStayNights(skudays, skuName, optionValueUnit) {
-				const name = skuName || ''
-				if (name.indexOf('半月') !== -1) return 14
-				if (name.indexOf('周') !== -1) return 6
-				if (name.indexOf('月') !== -1) return 29
-				const total = parseInt(skudays) || 0
-				const unit = optionValueUnit || ''
-				if (total > 0) {
-					if (unit.indexOf('晚') !== -1 && unit.indexOf('天') === -1) {
-						return total
-					}
-					return Math.max(total - 1, 0)
-				}
-				return 0
-			},
+
 			isSkuEnabled(sku) {
 				if (!sku) return false
 				const s = String(sku.status == null ? '' : sku.status).trim()
@@ -355,29 +394,29 @@
 			},
 			syncStayCalendar() {
 				const nights = Number(this.reserveData.day) || 0
-				if (!nights || !this.reserveData.checkInDate || !this.$refs.CalendarRef) return
+				if (!nights || !this.reserveData.checkInDate) return
 				const end = new Date(this.reserveData.checkInDate.replace(/-/g, '/'))
 				end.setDate(end.getDate() + nights)
 				const checkOut = this.formatDate(end)
 				this.reserveData.checkOutDate = checkOut
-				this.$refs.CalendarRef.endDates = this.$refs.CalendarRef.resetTime(checkOut)
+				if (this.$refs.CalendarRef) this.$refs.CalendarRef.endDates = this.$refs.CalendarRef.resetTime(checkOut)
 				this.syncSkuSelection()
 			},
 			syncSkuSelection() {
-				const targetDay = parseInt(this.reserveData.day)
+				const targetDay = Number(this.reserveData.day)
 				// 自选晚数：标准房型售价 × 晚数
 				if (this.customNight) {
 					const enabledList = this.standardSkuList.filter(item => this.isSkuEnabled(item))
-					const pool = enabledList.length ? enabledList : this.standardSkuList
+					const pool = enabledList
 					let std = null
 					if (this.routeSkuId) {
 						std = pool.find(item => Number(item.skuId) === Number(this.routeSkuId))
 					}
-					if (!std && pool.length === 1) {
+					if (!std && !this.routeSkuId && pool.length === 1) {
 						std = pool[0]
 					}
 					const perNight = std ? Number(std.price) : 0
-					if (!std || !std.skuId || !Number.isFinite(perNight) || perNight <= 0 || !(targetDay > 0)) {
+					if (!supportsCustomNights(std) || !Number.isSafeInteger(targetDay) || targetDay < 7) {
 						this.skuPrice = 0
 						this.nightPrice = 0
 						this.selSkuId = undefined
@@ -398,16 +437,16 @@
 						parseInt(item.day) === targetDay
 					)
 				}
-				if (!matched && this.routeSkuId) {
+				if (!matched && this.routeSkuId && this.routeSkuSeqNo === null) {
 					matched = this.skuList.find(item =>
 						Number(item.skuId) === Number(this.routeSkuId) &&
 						parseInt(item.day) === targetDay
 					)
 				}
-				if (!matched) {
+				if (!matched && !this.routeSkuId) {
 					matched = this.skuList.find(item => parseInt(item.day) === targetDay)
 				}
-				if (matched) {
+				if (matched && Number.isFinite(Number(matched.price)) && Number(matched.price) > 0) {
 					this.skuPrice = matched.price
 					this.nightPrice = 0
 					this.selSkuId = matched.skuId
@@ -426,7 +465,7 @@
 					this.hotelData.id = res.data.goodsId
 					this.hotelData.name = res.data.goodsName
 					this.hotelData.desc = res.data.description
-					this.hotelData.goodsImages = res.data.goodsImages.split(',')
+					this.hotelData.goodsImages = String(res.data.goodsImages || '').split(',').filter(Boolean)
 					this.comboList = []
 					if(res.data.goodsImages){
 						this.hotelData.goodsImages = res.data.goodsImages.split(",");
@@ -449,18 +488,15 @@
 					    }))
 					  const filteredOptionList = res.data.optionList.filter(
 					    option => option.skuType === '202' && this.isSkuEnabled(option)
+					      && this.standardSkuList.some(room => Number(room.skuId) === Number(option.parSkuId))
 					  );
 					  this.skuList = filteredOptionList.flatMap(option => {
 					   const groupedBySeqNo = {};
-					   let skudays = '0';
-					   let skudaysUnit = '';
+					   const packagePolicy = readTravelPackage(option);
 					   if (option.options) {
 					     option.options.forEach(item => {
 					       if (item.skuSeqNo == 0) {
-					         if (item.optionType == '303' && item.optionValue) {
-					           skudays = item.optionValue;
-					           skudaysUnit = item.optionValueUnit || '';
-					         }
+					         // Public 303 is parsed by readTravelPackage.
 					       } else {
 					         const seqNo = item.skuSeqNo;
 					         if (!groupedBySeqNo[seqNo]) {
@@ -470,26 +506,40 @@
 					       }
 					     });
 					   }
-					   const day = this.parseStayNights(skudays, option.skuName, skudaysUnit);
+
 					   return Object.keys(groupedBySeqNo).map(seqNo => {
 					     const items = groupedBySeqNo[seqNo];
 					     const priceItem = items.find(item => item.optionType == '302');
+					     const nameItem = items.find(item => item.optionType == '304');
+					     const averageItem = items.find(item => item.optionType == '301');
+					     const priceUnit = travelPriceUnit(priceItem && priceItem.optionValueUnit);
+					     const combo = {
+					       skuSeqNo: parseInt(seqNo),
+					       name: (packagePolicy.travelPolicy || {}).includedMeals || sanitizeTravelCustomerText(nameItem && nameItem.optionValue),
+					       price: priceItem ? Number(priceItem.optionValue) : 0,
+					       priceUnit,
+					       average: priceUnit === '间' ? 0 : Number(averageItem && averageItem.optionValue) || 0
+					     };
 					     return {
 					       skuId: option.skuId,
+					       parSkuId: option.parSkuId,
+					       name: option.skuName,
+					       combinationList: [combo],
 					       skuSeqNo: parseInt(seqNo) || 0,
-					       day,
-					       price: priceItem ? parseFloat(priceItem.optionValue) || 0 : 0
+					       ...packagePolicy,
+					       price: priceItem ? Number(priceItem.optionValue) : 0,
+					       priceUnit: priceItem ? priceItem.optionValueUnit : '人'
 					     };
 					   });
 					  });
 					  this.syncSkuSelection();
-					  if (this.reserveData.checkInDate) {
-					    this.$nextTick(() => this.syncStayCalendar())
-					  }
+					  this.reserveData.peopleNumber = this.roomCapacity
 					  const filteredSelfOptionList = res.data.optionList.filter(
 					    option => option.skuType === '201' && this.isSkuEnabled(option)
 					  );
-					  if(filteredSelfOptionList && filteredSelfOptionList.length>0){
+					  if (this.includedMeals) {
+					    this.comboList = [{ comboId: null, name: this.includedMeals, price: 0 }]
+					  } else if(filteredSelfOptionList && filteredSelfOptionList.length>0){
 					    this.comboList = filteredSelfOptionList.map(option => {
 					      return {
 					        comboId: option.skuId,
@@ -505,11 +555,12 @@
 					      price: 0,
 					    }];
 					  }
-					  if (this.comboList.length === 1) {
+					  if (this.availableCombos.length === 1) {
 					    this.comboIndex = 0
 					  }
 						  
 					}
+					this.goodsLoaded = true
 				}).catch(err => {
 					console.log('getGoodsInfo', err)
 				})
@@ -522,7 +573,14 @@
 				}
 			},
 			calendarClickFn(data) {
-				this.reserveData.checkInDate = data.startStr.dateStr
+				const date = data.startStr.dateStr
+				if (!this.customNight) {
+					const sku = resolveTravelRate(this.selectedRateFamily.variants, date, this.reserveData.day, this.selSkuSeqNo, this.formatDate(new Date()))
+					if (!sku) return
+					this.routeSkuId = sku.skuId
+					this.routeSkuSeqNo = sku.skuSeqNo
+				}
+				this.reserveData.checkInDate = date
 				this.syncStayCalendar()
 			},
 			// 格式化日期
@@ -555,9 +613,15 @@
 			// 选择日期方法
 			selectDateFn() {
 				this.popupDate.show = true
+				this.calendarFocusId = ''
+				this.$nextTick(() => { this.calendarFocusId = `travel-month-${(this.reserveData.checkInDate || this.calendarRateData.first).slice(0, 7)}` })
 			},
 			// 确认日期方法
 			confirmFn() {
+				if (this.selectionError) {
+					uni.showToast({ icon: 'none', title: this.selectionError })
+					return
+				}
 				this.popupDate.show = false
 			},
 			async openNotice() {
@@ -591,6 +655,12 @@
 			},
 			// 创建订单方法
 			createOrderFn() {
+				this.syncSkuSelection()
+				const error = this.selectionError || this.eligibilityConfirmationError
+				if (error) {
+					uni.showToast({ icon: 'none', title: error })
+					return
+				}
 				if(!this.reserveData.name) {
 					uni.showToast({
 						icon: 'none',
@@ -650,7 +720,7 @@
 					})
 					return
 				}
-				const combo = this.comboList[this.comboIndex] || this.comboList[0]
+				const combo = this.currentCombo
 				if (!combo) {
 					uni.showToast({
 						icon: 'none',
@@ -659,6 +729,11 @@
 					return
 				}
 				this.$u.throttle(() => {
+					const error = this.selectionError || this.eligibilityConfirmationError
+					if (error) {
+						uni.showToast({ icon: 'none', title: error })
+						return
+					}
 					const selfSkuId = combo.comboId || null
 					let params = {
 						addressId: 0,
@@ -674,6 +749,9 @@
 						interCount: this.reserveData.day,
 						contactName: this.reserveData.name,
 						contactPhone: this.reserveData.phone
+					}
+					if (this.eligibilityNotice) {
+						params.params = { travelEligibilityConfirmed: true }
 					}
 					// 固定套餐传组合序号；自选晚数不传，后端按标准房型每晚单价计算
 					if (!this.customNight && this.selSkuSeqNo !== null && this.selSkuSeqNo !== undefined) {

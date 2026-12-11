@@ -1,5 +1,6 @@
 package com.ruoyi.system.service;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -16,12 +17,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.common.core.redis.RedisCache;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.system.domain.AppGoods;
+import com.ruoyi.system.domain.GoodsSalePrice;
 import com.ruoyi.system.domain.talent.TalentCenterApiException;
 import com.ruoyi.system.domain.talent.TalentCenterAudit;
 import com.ruoyi.system.domain.talent.TalentCenterResource;
 import com.ruoyi.system.domain.talent.TalentCenterResourceType;
 import com.ruoyi.system.domain.talent.TalentCenterStatusRequest;
 import com.ruoyi.system.mapper.TalentCenterResourceMapper;
+import com.ruoyi.system.mapper.AppGoodsMapper;
 
 @Service
 public class TalentCenterAdminService
@@ -33,13 +38,15 @@ public class TalentCenterAdminService
     private final TalentCenterResourceMapper mapper;
     private final ISysMenuService menuService;
     private final RedisCache redisCache;
+    private final AppGoodsMapper goodsMapper;
 
     public TalentCenterAdminService(TalentCenterResourceMapper mapper, ISysMenuService menuService,
-            RedisCache redisCache)
+            RedisCache redisCache, AppGoodsMapper goodsMapper)
     {
         this.mapper = mapper;
         this.menuService = menuService;
         this.redisCache = redisCache;
+        this.goodsMapper = goodsMapper;
     }
 
     public List<TalentCenterResource> list(String typeValue, String actorId, int pageNum, int pageSize)
@@ -103,7 +110,14 @@ public class TalentCenterAdminService
         {
             fail(audit, before.getStatus(), "STATUS_CONFLICT", 409, "当前状态与 expectedStatus 不一致");
         }
-        if (update(type, id, request.getExpectedStatus(), request.getStatus()) != 1)
+        int changed;
+        try {
+            changed = update(type, id, request.getExpectedStatus(), request.getStatus());
+        } catch (ServiceException error) {
+            fail(audit, before.getStatus(), "INVALID_PRICE", 400, error.getMessage());
+            throw error;
+        }
+        if (changed != 1)
         {
             TalentCenterResource current = select(type, id);
             String currentStatus = current == null ? null : current.getStatus();
@@ -164,12 +178,24 @@ public class TalentCenterAdminService
     {
         switch (type)
         {
-            case GOODS: return mapper.updateGoodsStatus(id, expected, status);
+            case GOODS: return updateGoodsStatus(id, expected, status);
             case ACTIVITY: return mapper.updateActivityStatus(id, expected, status);
             case ARTICLE: return mapper.updateArticleStatus(id, expected, status);
             case AD: return mapper.updateAdStatus(id, expected, status);
             default: throw new IllegalStateException("未处理的资源类型");
         }
+    }
+
+    private int updateGoodsStatus(Long id, String expected, String status) {
+        BigDecimal vipPriceToBackfill = null;
+        if ("1".equals(status)) {
+            AppGoods goods = goodsMapper.selectRetailGoodsForUpdate(id);
+            if (goods == null || !expected.equals(goods.getStatus())) return 0;
+            if (!Integer.valueOf(1).equals(goods.getIsSku())) {
+                vipPriceToBackfill = GoodsSalePrice.vipPriceToBackfillOnPublication(goods.getPrice(), goods.getVipPrice());
+            }
+        }
+        return mapper.updateGoodsStatus(id, expected, status, vipPriceToBackfill);
     }
 
     private void reserveIdempotency(String keyHash)

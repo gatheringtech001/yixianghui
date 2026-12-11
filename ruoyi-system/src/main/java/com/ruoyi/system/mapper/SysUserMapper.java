@@ -1,6 +1,7 @@
 package com.ruoyi.system.mapper;
 
 import java.util.List;
+import java.util.Set;
 import org.apache.ibatis.annotations.Param;
 import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.system.domain.SysAuthUser;
@@ -51,6 +52,9 @@ public interface SysUserMapper
      * @return 用户对象信息
      */
     public SysUser selectUserById(Long userId);
+
+    /** 按已关联的用户 ID 批量读取昵称，不查询其他用户资料字段。 */
+    List<SysUser> selectNicknamesByUserIds(@Param("userIds") Set<Long> userIds);
 
     /**
      * 新增用户信息

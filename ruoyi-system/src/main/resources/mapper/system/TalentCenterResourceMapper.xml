@@ -32,7 +32,11 @@
     <select id="getArticle" resultMap="resourceResult">select article_id id, article_name name, status, update_time updated_at from app_article where article_id = #{id}</select>
     <select id="getAd" resultMap="resourceResult">select content_id id, ad_name name, status, null updated_at from app_ad_content where content_id = #{id}</select>
 
-    <update id="updateGoodsStatus">update app_goods set status = #{status}, update_time = now() where goods_id = #{id} and status = #{expected}</update>
+    <update id="updateGoodsStatus">
+        update app_goods set status = #{status}, update_time = now()
+        <if test="vipPriceToBackfill != null">, vip_price = #{vipPriceToBackfill}</if>
+        where goods_id = #{id} and status = #{expected}
+    </update>
     <update id="updateActivityStatus">update app_activity set status = #{status}, update_time = now() where activity_id = #{id} and status = #{expected}</update>
     <update id="updateArticleStatus">update app_article set status = #{status}, update_time = now() where article_id = #{id} and status = #{expected}</update>
     <update id="updateAdStatus">update app_ad_content set status = #{status} where content_id = #{id} and status = #{expected}</update>

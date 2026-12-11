@@ -44,6 +44,9 @@ import org.springframework.web.multipart.MultipartFile;
 public class AppCustomerController extends BaseController
 {
     @Autowired
+    private AdminMiniProgramNicknames miniProgramNicknames;
+
+    @Autowired
     private IAppCustomerService appCustomerService;
     @Autowired
     private ISysDeptService deptService;
@@ -61,7 +64,9 @@ public class AppCustomerController extends BaseController
     {
         startPage();
         List<AppCustomer> list = appCustomerService.selectAppCustomerList(appCustomer);
-        return getDataTable(list);
+        TableDataInfo response = getDataTable(list);
+        response.setRows(miniProgramNicknames.rows(list, AppCustomer::getUserId));
+        return response;
     }
     @PreAuthorize("@ss.hasPermi('system:app_customer:list')")
     @GetMapping("/alllist")
@@ -151,7 +156,7 @@ public class AppCustomerController extends BaseController
                 appCustomer.setConsultantName(consultantService.selectAppConsultantNameById(appCustomer.getConsultantId()));
             }
         }
-        return success(appCustomer);
+        return success(miniProgramNicknames.detail(appCustomer, AppCustomer::getUserId));
     }
 
     /**

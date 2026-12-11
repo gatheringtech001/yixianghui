@@ -34,10 +34,25 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="weight"    column="weight"    />
         <result property="viewCount"    column="view_count"    />
         <result property="saleCount"    column="sale_count"    />
+        <result property="paidSignupCount" column="paid_signup_count" />
         <result property="createTime"    column="create_time"    />
         <result property="updateTime"    column="update_time"    />
         <result property="status"    column="status"    />
         <result property="deptName"    column="dept_name"    />
+    </resultMap>
+
+    <!-- One optional overview per hotel, joined in the same list query (no N+1
+         details/SKU requests). Keep the full-detail result map unchanged. -->
+    <resultMap type="AppGoods" id="AppGoodsListResult" extends="AppGoodsResult">
+        <id property="goodsId" column="goods_id"/>
+        <collection property="features" ofType="com.ruoyi.system.domain.AppGoodsRelated"
+                    columnPrefix="catalog_" notNullColumn="id">
+            <id property="id" column="id"/>
+            <result property="goodsId" column="goods_id"/>
+            <result property="sectionId" column="section_id"/>
+            <result property="sectionName" column="section_name"/>
+            <result property="content" column="content"/>
+        </collection>
     </resultMap>
 
     <sql id="selectAppGoodsVo">
@@ -46,14 +61,91 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
     <sql id="selectAppGoodsListVo">
         select g.goods_id, g.category_id, g.category_ids, g.dept_id, g.goods_name, g.goods_cover, g.goods_images, g.description, g.tags, g.price, g.vip_price, g.unit, g.specifications, g.stock, g.goods_type, g.is_top, g.is_hot, g.attr_ids, g.attr_values, g.is_sku, g.award_type, g.award_parent_ratio, g.award_grand_parent_ratio, g.award_golden, g.content, g.express_fee, g.weight, g.view_count, g.sale_count, g.create_time, g.update_time, g.status, d.dept_name
+        , case when g.goods_type = 'education' then (
+            select IFNULL(sum(signup.goods_count), 0)
+            from app_goods_order signup
+            where signup.goods_id = g.goods_id
+              and signup.pay_status = '1'
+              and signup.status in ('1', '3')
+        ) else null end as paid_signup_count
+        , catalog_base.id as catalog_id, catalog_base.goods_id as catalog_goods_id,
+          catalog_base.section_id as catalog_section_id,
+          catalog_base.section_name as catalog_section_name, catalog_base.content as catalog_content
         from app_goods g
         left join sys_dept d on g.dept_id = d.dept_id
+        left join app_goods_related catalog_base on g.goods_type = 'hotel'
+          and catalog_base.id = (
+            select overview.id from app_goods_related overview
+            where overview.goods_id = g.goods_id and overview.section_name like '%基地概况%'
+            order by overview.sort_order asc, overview.id asc limit 1
+          )
     </sql>
 
     <select id="selectRetailGoodsForUpdate" parameterType="Long" resultMap="AppGoodsResult">
         <include refid="selectAppGoodsVo"/> WHERE goods_id=#{goodsId} FOR UPDATE
     </select>
-    <select id="selectAppGoodsList" parameterType="AppGoods" resultMap="AppGoodsResult">
+    <!-- Search the same first overview that the card receives, not all related sections.
+         Keep table boundaries while stripping nested HTML, then read only the value cell. -->
+    <sql id="catalogOverviewSearchValue"><![CDATA[
+        regexp_replace(
+            regexp_substr(
+                regexp_replace(catalog_base.content,
+                    '(?is)<(?:script|style)(?=[[:space:]>])[^>]*>.*?</(?:script|style)>|<(?!/?t[rdh](?=[[:space:]>]))[^>]*>|&nbsp;|&#160;', ' '),
+                '(?is)<tr[^>]*>[[:space:]]*<t[dh][^>]*>[[:space:]]*(?:${heading})[[:space:]：:]*</t[dh]>[[:space:]]*<t[dh][^>]*>[^<]*</t[dh]>[[:space:]]*</tr>'),
+            '(?is)^.*?</t[dh]>[[:space:]]*<t[dh][^>]*>|</t[dh]>[[:space:]]*</tr>$', '')
+    ]]></sql>
+
+    <sql id="catalogTravelBasePath">
+        json_extract(case when json_valid(g.attr_values) then g.attr_values end, '${path}')
+    </sql>
+
+    <sql id="catalogTravelBaseSearchValue">
+        case when json_type(<include refid="catalogTravelBasePath"><property name="path" value="$.travelBase.v"/></include>)
+                    in ('INTEGER', 'DOUBLE')
+              and cast(json_unquote(<include refid="catalogTravelBasePath"><property name="path" value="$.travelBase.v"/></include>) as double) = 1
+              and json_type(<include refid="catalogTravelBasePath"/>) = 'STRING'
+             then json_unquote(<include refid="catalogTravelBasePath"/>)
+        end
+    </sql>
+
+    <sql id="catalogAltitudeSearchValue">
+        regexp_replace(regexp_replace(regexp_replace(
+            regexp_substr(trim(<include refid="${valueRef}"/>), '(?s)^(?=.*[[:digit:]]).+$'),
+            '^(?:海拔[：:[:space:]]*)?', '海拔'), '[[:space:]]+米', '米'),
+            '(?is)^(?!.*(?:米|m(?![[:alnum:]_])))(.*)$', '$1米')
+    </sql>
+
+    <sql id="catalogHotelKeywordMatch">
+        (g.goods_type = 'hotel' and (
+            locate(#{goodsName}, json_unquote(case when json_valid(g.tags) then g.tags end)) &gt; 0
+            or locate(#{goodsName}, replace(replace(replace(replace(
+                <include refid="catalogOverviewSearchValue"><property name="heading" value="标[[:space:]]*签"/></include>,
+                '&amp;amp;', '&amp;'), '&amp;quot;', '"'), '&amp;apos;', char(39)), '&amp;#39;', char(39))) &gt; 0
+            or locate(#{goodsName}, regexp_replace(
+                <include refid="catalogOverviewSearchValue">
+                    <property name="heading" value="开业[[:space:]]*[/／][[:space:]]*装修|开业(?:时间)?"/>
+                </include>, '[[:space:]]*([年月日])[[:space:]]*', '$1')) &gt; 0
+            or locate(#{goodsName}, regexp_replace(
+                <include refid="catalogOverviewSearchValue"><property name="heading" value="装修(?:时间)?"/></include>,
+                '[[:space:]]*([年月日])[[:space:]]*', '$1')) &gt; 0
+            or locate(#{goodsName}, <include refid="catalogAltitudeSearchValue">
+                <property name="valueRef" value="catalogOverviewSearchValue"/>
+                <property name="heading" value="海拔(?:高度)?"/>
+            </include>) &gt; 0
+            or locate(#{goodsName}, regexp_replace(
+                <include refid="catalogTravelBaseSearchValue"><property name="path" value="$.travelBase.year"/></include>,
+                '[[:space:]]*([年月日])[[:space:]]*', '$1')) &gt; 0
+            or locate(#{goodsName}, <include refid="catalogAltitudeSearchValue">
+                <property name="valueRef" value="catalogTravelBaseSearchValue"/>
+                <property name="path" value="$.travelBase.altitude"/>
+            </include>) &gt; 0
+        ))
+    </sql>
+
+    <select id="selectEducationGoodsIdForUpdate" parameterType="Long" resultType="long">
+        select goods_id from app_goods where goods_id = #{goodsId} and goods_type = 'education' for update
+    </select>
+    <select id="selectAppGoodsList" parameterType="AppGoods" resultMap="AppGoodsListResult">
         <include refid="selectAppGoodsListVo"/>
         <where>
             <if test="params != null and params.keyword != null and params.keyword != ''">
@@ -79,9 +171,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
                  )</if>
             <if test="goodsName != null  and goodsName != ''">
                 and (
-                    g.goods_name like concat('%', #{goodsName}, '%')
-                    or g.tags like concat('%', #{goodsName}, '%')
-                    or g.description like concat('%', #{goodsName}, '%')
+                    locate(#{goodsName}, g.goods_name) &gt; 0
+                    or locate(#{goodsName}, g.tags) &gt; 0
+                    or locate(#{goodsName}, g.description) &gt; 0
+                    or <include refid="catalogHotelKeywordMatch"/>
                 )
             </if>
             <if test="tags != null  and tags != ''"> and g.tags like concat('%', #{tags}, '%')</if>
@@ -93,7 +186,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="awardType != null  and awardType != ''"> and g.award_type = #{awardType}</if>
             <if test="status != null  and status != ''"> and g.status = #{status}</if>
         </where>
-        order by g.goods_id desc
+        <choose>
+            <when test="params.catalogPriceDirection == 'asc'">order by g.price asc, g.goods_id desc</when>
+            <when test="params.catalogPriceDirection == 'desc'">order by g.price desc, g.goods_id desc</when>
+            <otherwise>order by g.goods_id desc</otherwise>
+        </choose>
     </select>
     
     <select id="selectAppGoodsByGoodsId" parameterType="Long" resultMap="AppGoodsResult">
@@ -220,21 +317,31 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         </foreach>
     </delete>
 
+    <sql id="unlimitedEducationCapacity">
+        goods_type = 'education' and exists (
+            select 1 from app_goods_education_ext capacity_ext
+            where capacity_ext.goods_id = app_goods.goods_id
+              and capacity_ext.class_size_max = 0
+        )
+    </sql>
+
     <update id="reserveStock">
         update app_goods
-        set stock = stock - #{count},
+        set stock = case when <include refid="unlimitedEducationCapacity"/>
+                        then stock else stock - #{count} end,
             sale_count = IFNULL(sale_count, 0) + #{count},
-            update_time = sysdate()
+            update_time = CURRENT_TIMESTAMP
         where goods_id = #{goodsId}
-          and stock is not null
-          and stock >= #{count}
+          and ((<include refid="unlimitedEducationCapacity"/>)
+               or (stock is not null and stock >= #{count}))
     </update>
 
     <update id="releaseStock">
         update app_goods
-        set stock = IFNULL(stock, 0) + #{count},
+        set stock = case when <include refid="unlimitedEducationCapacity"/>
+                        then stock else IFNULL(stock, 0) + #{count} end,
             sale_count = GREATEST(IFNULL(sale_count, 0) - #{count}, 0),
-            update_time = sysdate()
+            update_time = CURRENT_TIMESTAMP
         where goods_id = #{goodsId}
     </update>
 </mapper>

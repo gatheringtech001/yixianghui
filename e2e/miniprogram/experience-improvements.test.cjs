@@ -31,6 +31,9 @@ test('travel presentation derives honest unit prices and trims list copy', async
   assert.equal(resolveCalendarUnitPrice({ total: 693, nights: 7 }), 99)
   assert.equal(resolveCalendarUnitPrice({ total: 693, nights: 0 }), 0)
   assert.equal(formatCalendarPrice(99), '￥99/人')
+  assert.equal(formatCalendarPrice(376, '元/间'), '￥376/间')
+  assert.equal(formatCalendarPrice(376, '间'), '￥376/间')
+  assert.equal(formatCalendarPrice(99, '元/人'), '￥99/人')
   assert.equal(formatCalendarPrice(0), '')
   assert.equal(compactListingText('<p> 安心旅居\n康养配套 </p>', 8), '安心旅居 康养配…')
   assert.equal(sanitizeTravelCustomerText('知识库价格，按人计价'), '')
@@ -144,22 +147,25 @@ test('customer-facing education branding is 芳华学院 while category matching
   assert.match(authorization, /康养旅居 · 活动 · 芳华学院/)
 })
 
-test('wellness consultant center opens the deployed Talent Center directly', async () => {
+test('talent center entry verifies application before opening the deployed registration page', async () => {
   const my = await read('shop-mnp/pages/my/my.vue')
   const talentCenter = await read('shop-mnp/packagesPublic/TalentCenter/index.vue')
   const pages = await read('shop-mnp/pages.json')
 
   assert.match(my, /type === 'retail'[\s\S]*?packagesPublic\/TalentCenter\/index/)
   assert.doesNotMatch(my, /packagesMember\/retail\//)
-  assert.match(talentCenter, /<web-view\s+:src="talentCenterUrl"/)
-  assert.match(talentCenter, /https:\/\/gatheringtech\.com\/talent\//)
+  assert.match(my, /<text>达人中心<\/text>/)
+  assert.doesNotMatch(my, /康养顾问中心/)
+  assert.match(talentCenter, /<web-view\s+v-if="talentCenterUrl"\s+:src="talentCenterUrl"/)
+  assert.match(talentCenter, /https:\/\/gatheringtech\.com\/talent\/register/)
+  assert.match(talentCenter, /consultant\.status === '01'/)
   assert.match(pages, /"path":\s*"TalentCenter\/index"/)
 })
 
 test('settings page uses the profile design system and keeps every existing destination', async () => {
   const source = await read('shop-mnp/packagesPublic/Setting/Setting.vue')
   const style = await read('shop-mnp/packagesPublic/Setting/Setting.scss')
-  const settingIcons = ['address', 'security', 'membership', 'about']
+  const settingIcons = ['eye', 'map', 'lock', 'info-circle', 'server-man']
 
   assert.match(source, /class="settings-hero"/)
   assert.match(source, /class="hero-background"/)
@@ -170,7 +176,10 @@ test('settings page uses the profile design system and keeps every existing dest
   assert.match(source, /class="logout-button"/)
   assert.match(source, /onAddress\(\)/)
   assert.match(source, /onSetting\('account'\)/)
-  assert.match(source, /onSetting\('vip'\)/)
+  assert.match(source, /onSetting\('service'\)/)
+  assert.match(source, /客服中心/)
+  assert.match(source, /name="server-man"/)
+  assert.doesNotMatch(source, /逸享荟会员|查看会员权益/)
   assert.match(source, /onSetting\('about'\)/)
   assert.match(style, /\$accent:\s*#701018/)
   assert.match(style, /\$soft:\s*#f7f7f5/)
@@ -179,21 +188,9 @@ test('settings page uses the profile design system and keeps every existing dest
   assert.doesNotMatch(style, /position:\s*fixed/)
 
   for (const icon of settingIcons) {
-    assert.match(source, new RegExp(`/static/settings-icons/${icon}\\.png`))
-    const image = await fs.readFile(path.join(
-      projectRoot,
-      `shop-mnp/static/settings-icons/${icon}.png`
-    ))
-    assert.equal(image.readUInt32BE(16), 128, `${icon} width`)
-    assert.equal(image.readUInt32BE(20), 128, `${icon} height`)
-    assert.equal(getTopLeftPaletteAlpha(image), 0, `${icon} background should be transparent`)
-    assert.deepEqual(
-      getPaletteAlphaBounds(image),
-      { x: 16, y: 16, width: 96, height: 96 },
-      `${icon} should share one centered visible footprint`
-    )
-    assert.ok(image.length < 10000, `${icon} should stay package-friendly`)
+    assert.match(source, new RegExp(`name="${icon}" color="#701018" size="44"`))
   }
+  assert.doesNotMatch(source, /\/static\/settings-icons\//)
 })
 
 test('profile identity sits lower and personal information follows the current account design', async () => {

@@ -1,5 +1,5 @@
 <template>
-	<view class="page_container">
+	<view :class="displayModeClass" class="page_container">
 		<u-navbar
 			class="weapp-nav-box detail-nav"
 			:is-back="true"
@@ -19,7 +19,7 @@
 		>
 			<view v-if="courseData">
 				<view class="course-detail-hero">
-					<image :src="resolveCoverUrl(courseData.cover)" mode="aspectFill" />
+					<image :src="resolveCoverUrl(courseData.cover)" mode="aspectFill" @tap.stop="previewDetailImages(resolveCoverUrl(courseData.cover))" />
 					<view class="course-detail-copy">
 						<text class="eyebrow">{{ labels.eyebrow }}</text>
 						<view class="course-title-row">
@@ -28,8 +28,9 @@
 							<view
 								class="btn-collect"
 								:class="{ collected: !!collectId }"
+								:aria-label="collectId ? '取消收藏' : '收藏课程'"
 								@click.stop="toggleCollect"
-							>{{ collectId ? '已收藏' : '收藏' }}</view>
+							><u-icon :name="collectId ? 'heart-fill' : 'heart'" color="#701018" size="32" /><text>{{ collectId ? '已收藏' : '收藏' }}</text></view>
 						</view>
 						<text class="course-desc" v-if="courseData.summary">{{ courseData.summary }}</text>
 						<view class="detail-tags" v-if="courseData.tagList.length">
@@ -72,7 +73,7 @@
 				<view class="course-section" v-for="(section, index) in courseData.sections" :key="index">
 					<view class="section-title">{{ section.name }}</view>
 					<view class="section-content">
-						<u-parse :html="section.content" />
+						<u-parse :html="displayRichText(section.content)" :preview="true" />
 					</view>
 				</view>
 			</view>
@@ -103,6 +104,7 @@
 	import AuthProfilePopup from '@/components/AuthProfilePopup/AuthProfilePopup.vue'
 	import { parseInvitePageOptions } from '@/utils/invite'
 	import sharePageMixin from '@/utils/sharePageMixin'
+	import { previewDetailImages } from '@/utils/detailImagePreview'
 
 	const DEFAULT_COVER = '/static/home-design/entry-stay.jpg'
 	const SECTION_CONTENT = '\u8bfe\u7a0b\u5185\u5bb9'
@@ -123,7 +125,7 @@
 				collectId: null,
 				labels: {
 					pageTitle: '\u8bfe\u7a0b\u8be6\u60c5',
-					eyebrow: '\u8001\u5e74\u6559\u80b2',
+					eyebrow: '芳华学院',
 					courseTime: '\u4e0a\u8bfe\u65f6\u95f4',
 					coursePlace: '\u6388\u8bfe\u5730\u70b9',
 					courseTeacher: '\u6388\u8bfe\u8001\u5e08',
@@ -173,6 +175,9 @@
 			this.setPageScrollHeight()
 		},
 		methods: {
+			previewDetailImages(current, images) {
+				return previewDetailImages.call(this, current, images)
+			},
 			getShareConfig() {
 				const course = this.courseData || {}
 				return {
@@ -336,24 +341,11 @@
 					})
 					return
 				}
-				const userInfo = uni.getStorageSync('userInfo')
-				if (!userInfo || userInfo === '' || userInfo === undefined) {
-					uni.showToast({
-						icon: 'none',
-						title: '\u62a5\u540d\u8bf7\u5148\u767b\u5f55'
+				runWithAuth(this, (ok) => {
+					if (!ok || !this.canApply || !this.courseData || !this.courseData.id) return
+					uni.navigateTo({
+						url: `/packagesMall/ConfirmOrder/EducationConfirmOrder?id=${this.courseData.id}`
 					})
-					setTimeout(() => {
-						uni.removeStorageSync('token')
-						uni.removeStorageSync('userInfo')
-						uni.navigateTo({
-							url: '/packagesPublic/login/login'
-						})
-					}, 1500)
-					return
-				}
-				if (!this.courseData || !this.courseData.id) return
-				uni.navigateTo({
-					url: `/packagesMall/ConfirmOrder/EducationConfirmOrder?id=${this.courseData.id}`
 				})
 			}
 		}
