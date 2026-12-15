@@ -344,3 +344,30 @@ test('quarantined videos need an advertised capability and a matching replacemen
       /incomplete|preservation/i);
   }
 });
+
+test('full replacement finalizes healthy records with exact per-record deferrals', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-defer-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'snapshot.json');
+  const records = ['feishu:bad:page:1', 'feishu:good:page:1'].map(id => ({ id, media: { kind: 'image' } }));
+  const snapshot = { version: 1, replacement: true, partial: false, records, deferMediaFailures: true, deferredMediaKeys: [] };
+  await fs.writeFile(file, JSON.stringify(snapshot));
+  const calls = [];
+  const execute = (supported, failures = [records[0].id], invalidReceipt = false) => publishMedia(file, async payload => {
+    calls.push(payload);
+    if (payload.planRecords) return { planned: true, warmBits: 'AA==', supportsMediaDeferral: supported };
+    if (payload.replacement) {
+      assert.deepEqual(payload.replacementRecords.map(row => row.id), records.map(row => row.id));
+      assert.deepEqual(payload.deferredRecordIds, failures);
+      return { replacement: true, failures: 0, deferredCounts: [1],
+        deferredIdentitySha256: invalidReceipt ? 'wrong' : crypto.createHash('sha256').update(JSON.stringify([[], failures])).digest('hex') };
+    }
+    return { failures: failures.length, failedRecords: failures };
+  }, { requireDeferral: true });
+  await assert.rejects(execute(false), /does not support media deferral/);
+  assert.equal(calls.length, 1);
+  assert.deepEqual((await execute(true)).deferredRecordIds, [records[0].id]);
+  await assert.rejects(execute(true, ['other']), /invalid.*failure receipt/i);
+  await assert.rejects(execute(true, records.map(row => row.id)), /deferral budget/i);
+  await assert.rejects(execute(true, undefined, true), /deferral receipt/i);
+});

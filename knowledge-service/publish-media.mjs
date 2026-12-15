@@ -88,7 +88,12 @@ export async function publishSnapshot(snapshot, { command = azure, wait = ms => 
 umask 077
 exec 9>/var/lib/yixianghui-knowledge/media-publication.lock
 flock -n 9 || { echo 'Another media publication owns the remote lock' >&2; exit 75; }
-node <<'DECODE'
+cd /opt/yixianghui-knowledge
+${Object.hasOwn(snapshot, 'deferredMediaKeys') ? `node --input-type=module <<'CHECK_DEFERRAL'
+import { supportsMediaDeferral } from './media-sync.mjs';
+if (supportsMediaDeferral !== true) throw Error('Remote indexer lacks media deferral');
+CHECK_DEFERRAL
+` : ''}node <<'DECODE'
 const fs=require('fs'),z=require('zlib'),c=require('crypto');
 const packed=Array.from({length:${parts.length}},(_,i)=>process.env['MEDIA_PART_'+i]).join('');
 const bytes=z.gunzipSync(Buffer.from(packed,'base64'));
@@ -270,9 +275,17 @@ function receiptPolicyExclusions(receipt, records, retiredSourceIds) {
   return excluded;
 }
 
-export async function publishMedia(file, publish = publishSnapshot, { requirePreservation } = {}) {
+export async function publishMedia(file, publish = publishSnapshot, { requirePreservation, requireDeferral } = {}) {
   const bytes = fs.readFileSync(file);
-  const { preserveFeishuVideoTokens: preserve, ...snapshot } = JSON.parse(bytes);
+  const { preserveFeishuVideoTokens: preserve, deferMediaFailures, deferredMediaKeys, deferredMedia,
+    mediaInventoryComplete, ...snapshot } = JSON.parse(bytes);
+  const defer = deferMediaFailures === true;
+  if ((requireDeferral !== undefined && requireDeferral !== defer)
+      || (defer && (snapshot.replacement !== true || snapshot.partial !== false
+        || !Array.isArray(deferredMediaKeys) || new Set(deferredMediaKeys).size !== deferredMediaKeys.length
+        || deferredMediaKeys.some(key => typeof key !== 'string')))) {
+    throw new Error('Invalid full replacement media deferral request');
+  }
   if (requirePreservation !== undefined && requirePreservation !== (preserve !== undefined)) {
     throw new Error('Feishu video preservation requires the preservation-specific CLI mode and a matching snapshot');
   }
@@ -294,10 +307,13 @@ export async function publishMedia(file, publish = publishSnapshot, { requirePre
     }
   }
   const warmIds = new Set();
-  if (publish === publishSnapshot || preserve) {
+  if (publish === publishSnapshot || preserve || defer) {
     // This is a workload estimate only: warm records are STILL ingested and the final
     // replacement rechecks every source hash and vector. No authority/cache shortcut.
     const plan = await publish({ version: 1, records: [], planRecords: snapshot.records.map(recordIdentity) });
+    if (defer && plan?.supportsMediaDeferral !== true) {
+      throw new Error('Remote indexer does not support media deferral; replacement withheld');
+    }
     if (preserve && plan?.supportsFeishuVideoPreservation !== true) {
       throw new Error('Remote indexer does not support Feishu video preservation; replacement withheld');
     }
@@ -309,6 +325,9 @@ export async function publishMedia(file, publish = publishSnapshot, { requirePre
   const batchRetiredSourceIds = [];
   const batchPolicyBlockedSourceIds = [];
   let failures = 0;
+  const deferredRecordIds = [];
+  const budget = Math.min(32, Math.max(1, Math.floor(snapshot.records.length / 100)));
+  if (defer && deferredMediaKeys.length > budget) throw new Error('Exceeded media deferral budget');
   for (let index = 0; index < batches.length; index++) {
     const receipt = await publish({ ...snapshot, replacement: false, records: batches[index], partial: true,
       // These batches were grouped from a complete replacement snapshot, not
@@ -316,6 +335,13 @@ export async function publishMedia(file, publish = publishSnapshot, { requirePre
       releaseVerifiedVideoSources: snapshot.replacement === true && batches[index].some(row => row.media?.kind === 'video'),
       refreshText: index === 0 });
     failures += receipt?.failures ?? 0;
+    if (defer && receipt?.failures) {
+      const ids = receipt.failedRecords;
+      const submitted = new Set(batches[index].map(row => row.id));
+      if (!Array.isArray(ids) || ids.length !== receipt.failures || new Set(ids).size !== ids.length
+          || ids.some(id => !submitted.has(id))) throw new Error('Invalid batch media failure receipt');
+      deferredRecordIds.push(...ids);
+    }
     if (!snapshot.replacement) {
       // Partial publication has no finalization receipt. The batch receipts
       // are the authority for which submitted records were already retired.
@@ -329,13 +355,25 @@ export async function publishMedia(file, publish = publishSnapshot, { requirePre
       batchPolicyBlockedSourceIds.push(...receiptPolicyExclusions(receipt, batches[index], retired));
     }
   }
-  if (failures) throw new Error(`Media ingestion incomplete: ${failures} record(s) pending retry; replacement withheld`);
+  if (!defer && failures) throw new Error(`Media ingestion incomplete: ${failures} record(s) pending retry; replacement withheld`);
+  if (defer && (deferredRecordIds.length + deferredMediaKeys.length > budget
+      || deferredRecordIds.length >= snapshot.records.length)) throw new Error('Exceeded media deferral budget');
+  deferredRecordIds.sort();
   // A separate finalization receipt includes identities and hashes from ALL
   // batches. Never infer full coverage from the last partial batch.
   let final;
   if (snapshot.replacement) final = await publish({ ...snapshot, records: [], partial: false, refreshText: false,
     replacementRecords: snapshot.records.map(recordIdentity),
-    ...(preserve ? { preserveFeishuVideoTokens: preserve } : {}) });
+    ...(preserve ? { preserveFeishuVideoTokens: preserve } : {}),
+    ...(defer ? { deferredMediaKeys, deferredRecordIds } : {}) });
+  if (defer) {
+    const digest = crypto.createHash('sha256').update(JSON.stringify([deferredMediaKeys, deferredRecordIds])).digest('hex');
+    if (final?.replacement !== true || final.failures !== 0 || final.deferredIdentitySha256 !== digest
+        || !Array.isArray(final.deferredCounts) || final.deferredCounts.length !== deferredMediaKeys.length + deferredRecordIds.length
+        || final.deferredCounts.some((n, i) => !Number.isSafeInteger(n) || n < 0 || (i >= deferredMediaKeys.length && n > 1))) {
+      throw new Error('Missing or invalid media deferral receipt');
+    }
+  }
   if (preserve) {
     // Bind this precise set without returning all tokens through ARM's 4 KiB stdout.
     const tokenDigest = crypto.createHash('sha256').update(JSON.stringify([...preserve].sort())).digest('hex');
@@ -352,6 +390,7 @@ export async function publishMedia(file, publish = publishSnapshot, { requirePre
   const result = { mediaPublicationComplete: true, snapshotSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
     finalized: snapshot.replacement === true && final?.replacement === true,
     retiredSourceIds: [...retired, ...policyBlockedSourceIds], policyBlockedSourceIds,
+    ...(defer ? { deferredMediaKeys, deferredRecordIds, deferredCounts: final.deferredCounts } : {}),
     ...(preserve ? { preservedFeishuVideoTokens: preserve, preservedVideoRecords: final.preservedVideoRecords } : {}) };
   return result;
 }
@@ -392,5 +431,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       ? await retireDocumentMedia(JSON.parse(fs.readFileSync(0, 'utf8')))
       : process.argv[2] === '--preserve-feishu-videos'
         ? await publishMedia(process.argv[3], undefined, { requirePreservation: true })
-        : await publishMedia(process.argv[2], undefined, { requirePreservation: false })));
+        : process.argv[2] === '--defer-media-failures'
+          ? await publishMedia(process.argv[3], undefined, { requireDeferral: true })
+          : await publishMedia(process.argv[2], undefined, { requirePreservation: false, requireDeferral: false })));
 }

@@ -342,12 +342,12 @@ test('read-only plan advertises Feishu video preservation without changing warm-
   const sourceHash = 'a'.repeat(64);
   const planRecords = ['warm', 'missing', 'blocked', 'failed'].map(id => ({ id, sourceHash, kind: 'video' }));
   const plan = () => planMediaRecords({ planRecords, manifestFile });
-  assert.deepEqual(await plan(), { planned: true, warmBits: 'AA==', supportsFeishuVideoPreservation: true });
+  assert.deepEqual(await plan(), { planned: true, warmBits: 'AA==', supportsFeishuVideoPreservation: true, supportsMediaDeferral: true });
   await assert.rejects(fs.access(manifestFile), { code: 'ENOENT' });
   const original = JSON.stringify({ records: { warm: { sourceHash }, failed: { sourceHash } },
     policyBlocked: { blocked: { sourceHash, reason: 'foundry_video_content_policy' } }, failures: { failed: {} } });
   await fs.writeFile(manifestFile, original);
-  assert.deepEqual(await plan(), { planned: true, warmBits: 'BQ==', supportsFeishuVideoPreservation: true });
+  assert.deepEqual(await plan(), { planned: true, warmBits: 'BQ==', supportsFeishuVideoPreservation: true, supportsMediaDeferral: true });
   assert.equal(await fs.readFile(manifestFile, 'utf8'), original);
 });
 
@@ -471,4 +471,60 @@ test("media sync is incremental and missing records are not automatically delete
   const missing = await syncMedia({ ...options, snapshot: { ...snapshot, records: [] } });
   assert.equal(missing.missingCandidates, 1);
   assert.equal(points.size, 2);
+});
+
+test('deferral finalization protects a prior record, permits missing old coverage, prunes only stale records', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'defer-media-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const manifestFile = path.join(root, 'manifest.json');
+  const createdAt = '2026-12-15T00:00:00Z';
+  const sourceHash = 'a'.repeat(64);
+  const old = 'feishu:retry:page:1', fresh = 'feishu:new:page:1';
+  const pages = ['feishu:local:page:1', 'feishu:local:video:30'];
+  const stale = 'feishu:local-other:page:1';
+  // Large enough to allow three isolated exceptions, without relying on a
+  // production collection or weakening the runtime's failure budget.
+  const healthy = Array.from({length: 300}, (_, i) => 'healthy:' + i);
+  const records = Object.fromEntries([...healthy, old, stale, ...pages].map(id =>
+    [id, { sourceHash, pointIds: ['point:' + id] }]));
+  const failures = Object.fromEntries([old, fresh].map(id =>
+    [id, { snapshotAt: createdAt, sourceHash, error: 'Feishu HTTP 400' }]));
+  const point = id => ({ id: 'point:' + id, payload: { source_type: 'yuque_media', source_id: 'media:' + id } });
+  const points = new Map(Object.keys(records).map(id => [point(id).id, point(id)]));
+  const original = JSON.stringify({ version: 1, records, failures });
+  await fs.writeFile(manifestFile, original);
+  const snapshot = { version: 1, records: [], createdAt, replacement: true, partial: false,
+    replacementRecords: [...healthy, old, fresh].map(id => ({ id, sourceHash })),
+    deferredMediaKeys: ['feishu:local:'], deferredRecordIds: [fresh, old] };
+  const deleted = [];
+  const store = { config: { collection: 'fixture' }, async ensureCollection() {},
+    async api(_route, request) {
+      return { result: JSON.parse(request.body).ids.map(id => points.get(id)).filter(Boolean) };
+    }, async deleteIds(ids) { deleted.push(...ids); ids.forEach(id => points.delete(id)); } };
+  const run = value => syncMedia({ snapshot: value, store, models: {}, manifestFile });
+  await assert.rejects(run({ ...snapshot, deferredRecordIds: [healthy[0]] }), /current, isolated/);
+  await assert.rejects(run({ ...snapshot, replacement: false }), /invalid media deferral/i);
+  points.delete(point(old).id);
+  await assert.rejects(run(snapshot), /Deferred media point readback incomplete/);
+  assert.deepEqual(deleted, []);
+  assert.equal(await fs.readFile(manifestFile, 'utf8'), original);
+  points.set(point(old).id, point(old));
+  const result = await run(snapshot);
+  assert.equal(result.replacement, true);
+  assert.deepEqual(result.deferredCounts, [2, 0, 1]);
+  assert.deepEqual(deleted, [point(stale).id]);
+  const saved = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
+  assert.deepEqual(saved.failures, failures);
+  assert.ok(saved.records[old]);
+  assert.ok(!saved.records[fresh]);
+
+  // A later successful index for this source retires its failure normally.
+  const fixed = { id: fresh, title: 'Fixed photo', text: 'observed photo',
+    sourceUrl: 'https://vcnnjnb870d6.feishu.cn/file/example', media: { kind: 'pdf' } };
+  await syncMedia({ snapshot: { version: 1, createdAt, records: [fixed], partial: true },
+    manifestFile, store: { ...store, async upsert() {} },
+    models: { async embed(input) { return input.map(() => [1]); } } });
+  const repaired = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
+  assert.ok(repaired.records[fresh]);
+  assert.ok(!repaired.failures[fresh]);
 });

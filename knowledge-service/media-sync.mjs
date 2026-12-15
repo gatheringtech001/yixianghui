@@ -29,6 +29,8 @@ async function readMediaManifest(file) {
   }
 }
 
+export const supportsMediaDeferral = true;
+
 export async function planMediaRecords({ planRecords, manifestFile }) {
   const manifest = await readMediaManifest(manifestFile);
   const bits = Buffer.alloc(Math.ceil(planRecords.length / 8));
@@ -36,7 +38,7 @@ export async function planMediaRecords({ planRecords, manifestFile }) {
     if (!manifest.failures?.[id] && (manifest.records[id]?.sourceHash === sourceHash ||
         isMediaPolicyBlocked(manifest.policyBlocked?.[id], sourceHash, kind))) bits[i >> 3] |= 1 << (i % 8);
   });
-  return { planned: true, warmBits: bits.toString('base64'), supportsFeishuVideoPreservation: true };
+  return { planned: true, warmBits: bits.toString('base64'), supportsFeishuVideoPreservation: true, supportsMediaDeferral };
 }
 
 const feishuVideoIdentity = id => /^feishu:([A-Za-z0-9_-]{1,128}):video:(0|[1-9][0-9]*)$/.exec(id);
@@ -81,7 +83,41 @@ async function readPreservedVideoRecords({ manifest, retired, tokens, store }) {
   return { retained, foreignPoints };
 }
 
-const policyKind = record => record.media.sourceMode === 'yuque_article' ? 'yuque_article' : record.media.kind;
+// Local analysis failures name a source file; a server-side failure names an
+// exact submitted record. Delimiter-bound keys cannot protect neighboring
+// files, other documents, or arbitrary generations.
+const keyMatches = (key, id) => key.endsWith(':') ? id.startsWith(key) : key === id;
+const localDeferralKey = /^(?:feishu:[A-Za-z0-9_-]{1,128}:|[A-Za-z0-9_-]{1,128}:(?:image:[a-f0-9]{64}|video:[a-f0-9]{64}:))$/;
+
+async function readDeferredCoverage({ manifest, retired, keys, remoteIds, store }) {
+  const selectors = [...keys, ...remoteIds];
+  const counts = selectors.map(() => 0);
+  const retained = new Set(), owners = new Map();
+  for (const [id, entry] of Object.entries(manifest.records)) {
+    const i = selectors.findIndex(key => keyMatches(key, id));
+    if (i < 0 || retired.has(`media:${id}`)) continue;
+    if (!entry.pointIds?.length) throw new Error('Invalid previous media checkpoint');
+    for (const pointId of entry.pointIds) {
+      if (owners.has(pointId)) throw new Error('Duplicate previous media point');
+      owners.set(pointId, `media:${id}`);
+    }
+    retained.add(id);
+    counts[i]++;
+  }
+  const ids = [...owners.keys()];
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    const batch = new Set(ids.slice(offset, offset + 100));
+    const { result } = await readMediaPointBatch(store, [...batch]);
+    if (!Array.isArray(result) || result.length !== batch.size || result.some(point =>
+        !batch.delete(point?.id) || point.payload?.source_type !== 'yuque_media' ||
+        point.payload.source_id !== owners.get(point.id))) {
+      throw new Error('Deferred media point readback incomplete');
+    }
+  }
+  return { retained, counts, digest: contentHash(JSON.stringify([keys, remoteIds])) };
+}
+
+const policyKind = record => record.media?.sourceMode === 'yuque_article' ? 'yuque_article' : record.media?.kind;
 
 export function mediaPoints(record, createdAt) {
   if (!record || !/^[A-Za-z0-9:_-]{1,250}$/.test(record.id) || typeof record.text !== "string"
@@ -201,6 +237,24 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
       throw new Error('preserveFeishuVideoTokens conflicts with a submitted replacement identity');
     }
   }
+  const deferring = Object.hasOwn(snapshot, 'deferredMediaKeys') || Object.hasOwn(snapshot, 'deferredRecordIds');
+  const keys = snapshot.deferredMediaKeys;
+  const remoteIds = snapshot.deferredRecordIds;
+  let submittedById;
+  if (deferring) {
+    if (snapshot.replacement !== true || snapshot.partial !== false
+        || !Array.isArray(keys) || !Array.isArray(remoteIds)
+        || new Set(keys).size !== keys.length || new Set(remoteIds).size !== remoteIds.length
+        || keys.some(key => typeof key !== 'string' || !localDeferralKey.test(key))) {
+      throw new Error('Invalid media deferral finalization');
+    }
+    submittedById = new Map(snapshot.replacementRecords.map(row => [row.id, row]));
+    if (keys.length + remoteIds.length > Math.min(32, Math.max(1, Math.floor(submittedById.size / 100)))
+        || keys.some(key => snapshot.replacementRecords.some(({ id }) => keyMatches(key, id)))
+        || remoteIds.some(id => !submittedById.has(id)) || remoteIds.length >= submittedById.size) {
+      throw new Error('Invalid media deferral identities or budget');
+    }
+  }
   const retired = await loadRetiredSources();
   const submittedRecords = snapshot.replacement ? snapshot.replacementRecords : snapshot.records;
   const retiredSourceIds = submittedRecords
@@ -211,6 +265,15 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   manifest.failures = manifest.failures && typeof manifest.failures === 'object' ? manifest.failures : {};
   manifest.policyBlocked = Object.assign(Object.create(null), manifest.policyBlocked);
   if (manifest.createdAt && snapshot.createdAt < manifest.createdAt) throw new Error("Stale media snapshot");
+  const deferred = new Set(remoteIds ?? []);
+  for (const id of deferred) {
+    const failure = manifest.failures[id];
+    if (retired.has(`media:${id}`) || failure?.sourceHash !== submittedById.get(id).sourceHash
+        || failure.snapshotAt !== snapshot.createdAt
+        || /\bHTTP (?:401|403|429|5\d\d)\b|no space left|permission denied/i.test(failure.error)) {
+      throw new Error('Media deferral requires a current, isolated ingestion failure: ' + id);
+    }
+  }
   const pending = [];
   const jobs = [];
   const sourceHash = record => contentHash(JSON.stringify(record));
@@ -219,10 +282,23 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   for (const record of snapshot.records) {
     if (isQuarantined(record.id, sourceHash(record), policyKind(record))) quarantined.add(record.id);
   }
-  const allPoints = snapshot.records.flatMap(record => mediaPoints(record, snapshot.createdAt));
-  const recordByPoint = new Map(snapshot.records.flatMap(record =>
-    mediaPoints(record, snapshot.createdAt).map(point => [point.id, record.id])));
+  const allPoints = [];
+  const recordByPoint = new Map();
   const ingestionFailures = new Map();
+  for (const record of snapshot.records) {
+    try {
+      const points = mediaPoints(record, snapshot.createdAt);
+      if (!points.length) throw new Error('Empty media point set');
+      for (const point of points) {
+        allPoints.push(point);
+        recordByPoint.set(point.id, record.id);
+      }
+    } catch (error) {
+      // A malformed payload with a valid source ID is a record error, not
+      // authority to omit other records or prune without a deferral receipt.
+      ingestionFailures.set(record.id, error.message);
+    }
+  }
   const failRecord = (point, error) => {
     const recordId = recordByPoint.get(point.id);
     if (!recordId || ingestionFailures.has(recordId)) return;
@@ -332,7 +408,8 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   }
   for (const [id, error] of ingestionFailures) {
     const record = snapshot.records.find(item => item.id === id);
-    manifest.failures[id] = { error, failedAt, sourceHash: record ? sourceHash(record) : undefined };
+    manifest.failures[id] = { error, failedAt, snapshotAt: snapshot.createdAt,
+      sourceHash: record ? sourceHash(record) : undefined };
   }
   if (ingestionFailures.size || quarantined.size) await save();
   for (let offset = 0; offset < pending.length; offset += 16) {
@@ -357,7 +434,10 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
     : [...quarantined].map(id => `media:${id}`);
   const policyExcluded = new Set(policyBlockedSourceIds);
   const expected = snapshot.replacementRecords?.filter(row => !retired.has(`media:${row.id}`) &&
-    !policyExcluded.has(`media:${row.id}`));
+    !policyExcluded.has(`media:${row.id}`) && !deferred.has(row.id));
+  if (deferring && (keys.length || remoteIds.length) && !expected.length) {
+    throw new Error('No healthy media to finalize');
+  }
   if (snapshot.replacement) {
     for (const row of expected) {
       if (manifest.failures[row.id] || manifest.records[row.id]?.sourceHash !== row.sourceHash ||
@@ -378,6 +458,9 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   const current = new Set(snapshot.replacement ? expected.map(row => row.id) : snapshot.records.map(record => record.id));
   const preservation = preservedTokens && await readPreservedVideoRecords({ manifest, retired, tokens: preservedTokens, store });
   for (const id of preservation?.retained ?? []) current.add(id);
+  const deferral = deferring && await readDeferredCoverage({ manifest, retired, keys, remoteIds, store });
+  for (const id of deferral?.retained ?? []) current.add(id);
+  for (const id of deferred) current.add(id); // Keep the failure evidence when there is no prior record.
   const missingCandidates = snapshot.partial ? [] : Object.keys(manifest.records).filter(id => !current.has(id));
   let removedRecords = 0;
   for (const [id, saved] of Object.entries(manifest.records)) {
@@ -401,7 +484,7 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
   await save();
   let videoCacheCleanup;
   if (releaseVideoCache && snapshot.releaseVerifiedVideoSources === true && !snapshot.replacement
-      && snapshot.records.some(row => row.media.kind === 'video')) {
+      && snapshot.records.some(row => row.media?.kind === 'video')) {
     try {
       videoCacheCleanup = await releasePublishedVideoSources({ snapshot, manifest, indexed: videoPoints,
         store, releaseSource: releaseVideoCache });
@@ -428,6 +511,7 @@ export async function syncMedia({ snapshot, store, models, manifestFile, visualT
       preservedFeishuVideoTokenCount: preservedTokens.size,
       preservedVideoRecords: preservation.retained.size,
     } : {}),
+    ...(deferral ? { deferredIdentitySha256: deferral.digest, deferredCounts: deferral.counts } : {}),
     ...(videoCacheCleanup ? { videoCacheCleanup } : {}),
     ...(policyBits ? { policyBits: policyBits.toString('base64') } : {}) };
 }
@@ -461,7 +545,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       apiVersion: process.env.AZURE_OPENAI_API_VERSION, embeddingModel: process.env.AZURE_EMBEDDING_MODEL }),
   });
   const compact = process.argv[3] === '--compact-receipt';
-  const receipt = { ...result, failedRecords: result.failedRecords.slice(0, 3),
+  const receipt = { ...result, failedRecords: result.failedRecords.slice(0, compact ? 32 : 3),
     failureDetails: result.failureDetails.slice(0, 3).map(row => ({ ...row, error: row.error.slice(0, 160) })),
     publicationHash: contentHash(bytes) };
   if (!compact && !result.replacement) delete receipt.policyBits; // Older publishers never requested batch identities.
