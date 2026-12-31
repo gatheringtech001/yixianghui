@@ -109,11 +109,22 @@ public class SecurityConfig
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             // 注解标记允许匿名访问的url
             .authorizeHttpRequests((requests) -> {
+                // 必须在 /**/*.html、/**/*.css、/**/*.js 等静态通配之前硬拒绝敏感后台与文档路径，防止通配绕过
+                requests.antMatchers(
+                        "/druid/**",
+                        "/h5-admin/**",
+                        "/swagger-ui.html",
+                        "/swagger-ui/**",
+                        "/swagger-resources/**",
+                        "/v2/api-docs/**",
+                        "/v3/api-docs/**",
+                        "/webjars/**"
+                    ).denyAll();
                 permitAllUrl.getUrls().forEach(url -> requests.antMatchers(url).permitAll());
-                // 对于登录login 注册register 验证码captchaImage 允许匿名访问（禁止放行 /system/auth/unlock/**、/druid/**、Swagger、/h5-admin/**）
+                // 对于登录login 注册register 验证码captchaImage 允许匿名访问（禁止放行 /system/auth/unlock/**）
                 requests.antMatchers("/system/auth/unlock/**").authenticated()
                     .antMatchers("/login", "/system/auth/**", "/internal/talent-center/**", "/internal/guanjia-sync/**", "/register", "/captchaImage","/mnp/app_user/wxpay_notify","/mnp/app_user/wxpay_refund_notify","/wxpay/notify","/mnp/index/geocode_address").permitAll()
-                    // 静态资源，可匿名访问（已移除 /h5-admin/**、/druid/** 与 Swagger 匿名放行）
+                    // 静态资源，可匿名访问（位于上方 denyAll 之后，绝不放行 /druid/**、/h5-admin/** 与 Swagger）
                     .antMatchers(HttpMethod.GET, "/", "/*.html", "/**/*.html", "/**/*.css", "/**/*.js", "/profile/**").permitAll()
                     // 除上面外的所有请求全部需要鉴权认证
                     .anyRequest().authenticated();
