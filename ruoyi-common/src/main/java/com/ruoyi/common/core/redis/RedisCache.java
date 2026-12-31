@@ -193,6 +193,28 @@ public class RedisCache
     }
 
     /**
+     * 向 Set 集合追加单个成员并刷新过期时间
+     */
+    public <T> long addCacheSetValue(final String key, final T value, final long timeout, final TimeUnit unit)
+    {
+        Long count = redisTemplate.opsForSet().add(key, value);
+        if (timeout > 0)
+        {
+            redisTemplate.expire(key, timeout, unit);
+        }
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * 从 Set 集合移除单个成员
+     */
+    public <T> long removeCacheSetValue(final String key, final T value)
+    {
+        Long count = redisTemplate.opsForSet().remove(key, value);
+        return count == null ? 0L : count;
+    }
+
+    /**
      * 缓存Map
      *
      * @param key

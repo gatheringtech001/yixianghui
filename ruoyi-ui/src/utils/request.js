@@ -16,8 +16,8 @@ axios.defaults.headers['Content-Type'] = 'application/json;charset=utf-8'
 const service = axios.create({
   // axios中请求配置有baseURL选项，表示请求URL公共部分
   baseURL: process.env.VUE_APP_BASE_API,
-  // 超时
-  timeout: 10000
+  // 超时（P2-3：放宽至 30s，避免大表单保存误报超时）
+  timeout: 30000
 })
 
 // request拦截器
@@ -145,6 +145,7 @@ export function download(url, params, filename, config) {
     transformRequest: [(params) => { return tansParams(params) }],
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     responseType: 'blob',
+    timeout: 60000,
     ...config
   }).then(async (data) => {
     const isBlob = blobValidate(data);

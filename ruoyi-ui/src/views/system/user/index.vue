@@ -75,10 +75,11 @@
                   <el-switch v-model="scope.row.status" active-value="0" inactive-value="1" @change="handleStatusChange(scope.row)"></el-switch>
                 </template>
               </el-table-column>
-              <el-table-column label="后台微信" align="center" width="110">
+              <el-table-column label="后台微信" align="center" width="130">
                 <template slot-scope="scope">
                   <el-tag v-if="isWechatBound(scope.row.userId)" type="success" size="mini">已绑定</el-tag>
                   <el-tag v-else type="info" size="mini">未绑定</el-tag>
+                  <el-tag v-if="isGuanjiaManaged(scope.row.userId)" type="primary" size="mini" style="margin-left: 4px">管家托管</el-tag>
                 </template>
               </el-table-column>
               <el-table-column label="创建时间" align="center" prop="createTime" v-if="columns[7].visible" width="160">
@@ -114,7 +115,7 @@
     </el-row>
 
     <!-- 添加或修改用户配置对话框 -->
-    <el-dialog :title="title" :visible.sync="open" width="600px" append-to-body>
+    <el-dialog :title="title" :visible.sync="open" width="min(600px, 92vw)" append-to-body>
       <el-form ref="form" :model="form" :rules="rules" label-width="80px">
         <el-row>
           <el-col :span="12">
@@ -206,7 +207,7 @@
     </el-dialog>
 
     <!-- 用户导入对话框 -->
-    <el-dialog :title="upload.title" :visible.sync="upload.open" width="400px" append-to-body>
+    <el-dialog :title="upload.title" :visible.sync="upload.open" width="min(420px, 92vw)" append-to-body>
       <el-upload ref="upload" :limit="1" accept=".xlsx, .xls" :headers="upload.headers" :action="upload.url + '?updateSupport=' + upload.updateSupport" :disabled="upload.isUploading" :on-progress="handleFileUploadProgress" :on-success="handleFileSuccess" :auto-upload="false" drag>
         <i class="el-icon-upload"></i>
         <div class="el-upload__text">将文件拖到此处，或<em>点击上传</em></div>
@@ -225,7 +226,7 @@
     </el-dialog>
 
     <!-- 微信邀请管理员对话框 -->
-    <el-dialog title="微信邀请管理员" :visible.sync="inviteDialog.open" width="760px" append-to-body>
+    <el-dialog title="微信邀请管理员" :visible.sync="inviteDialog.open" width="min(760px, 94vw)" append-to-body>
       <el-form ref="inviteForm" :model="inviteForm" :rules="inviteRules" label-width="96px" size="small">
         <el-row :gutter="16">
           <el-col :span="12">
@@ -325,6 +326,7 @@ import {
   revokeAdminWechatInvite,
   listAssignableAdminRoles,
   listAdminWechatBindings,
+  listGuanjiaManagedUsers,
   unbindAdminWechat
 } from "@/api/system/adminInvite";
 import { getToken } from "@/utils/auth";
@@ -375,6 +377,8 @@ export default {
       onlyBackendAdmin: false,
       // 已绑定原生微信的用户 ID 集合
       boundWechatUserIds: [],
+      // 由聚英管家托管的管理员用户 ID 集合
+      managedGuanjiaUserIds: [],
       // 微信邀请管理员弹窗状态
       inviteDialog: {
         open: false,
@@ -501,9 +505,15 @@ export default {
       listAdminWechatBindings().then(res => {
         this.boundWechatUserIds = Array.isArray(res.data) ? res.data : [];
       }).catch(() => {});
+      listGuanjiaManagedUsers().then(res => {
+        this.managedGuanjiaUserIds = Array.isArray(res.data) ? res.data : [];
+      }).catch(() => {});
     },
     isWechatBound(userId) {
       return this.boundWechatUserIds.indexOf(userId) !== -1;
+    },
+    isGuanjiaManaged(userId) {
+      return this.managedGuanjiaUserIds.indexOf(userId) !== -1;
     },
     /** 查询部门下拉树结构 */
     getDeptTree() {

@@ -7,6 +7,7 @@ import { openFeishuMedia } from "./preview.mjs";
 import { AssetIndex } from "./assets.mjs";
 import { createAssetHandler } from "./assets-http.mjs";
 import { createDirectoryHandler } from "./directory.mjs";
+import { DEFAULT_QUOTE_STATE, readQuoteState } from "./published-quotes.mjs";
 import { mediaDirectoryPage } from "./media-directory.mjs";
 import { retrieveImages } from './image-retrieval.mjs';
 import {
@@ -87,6 +88,7 @@ export function createServer(settings = config()) {
   let syncing = null;
   const directoryHandler = createDirectoryHandler({ token: settings.apiToken, manifestFile: settings.manifestFile,
     readDocument: id => service.source.readDocument(id),
+    loadQuotes: () => readQuoteState(settings.quoteStateFile ?? process.env.KNOWLEDGE_QUOTE_STATE_FILE ?? DEFAULT_QUOTE_STATE),
     loadMedia: params => mediaDirectoryPage(store, params) });
   const assetHandler = createAssetHandler({ tokens: settings.writerTokens ?? "{}",
     forbiddenTokens: [settings.apiToken, settings.adminToken], index: new AssetIndex({ store, models: service.models }) });

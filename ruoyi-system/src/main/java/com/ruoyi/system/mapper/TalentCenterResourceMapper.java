@@ -1,5 +1,6 @@
 package com.ruoyi.system.mapper;
 
+import java.math.BigDecimal;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
 import com.ruoyi.common.core.domain.entity.SysUser;
@@ -17,7 +18,8 @@ public interface TalentCenterResourceMapper
     TalentCenterResource getActivity(Long id);
     TalentCenterResource getArticle(Long id);
     TalentCenterResource getAd(Long id);
-    int updateGoodsStatus(@Param("id") Long id, @Param("expected") String expected, @Param("status") String status);
+    int updateGoodsStatus(@Param("id") Long id, @Param("expected") String expected, @Param("status") String status,
+            @Param("vipPriceToBackfill") BigDecimal vipPriceToBackfill);
     int updateActivityStatus(@Param("id") Long id, @Param("expected") String expected, @Param("status") String status);
     int updateArticleStatus(@Param("id") Long id, @Param("expected") String expected, @Param("status") String status);
     int updateAdStatus(@Param("id") Long id, @Param("expected") String expected, @Param("status") String status);

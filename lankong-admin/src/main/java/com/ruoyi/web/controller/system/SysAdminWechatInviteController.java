@@ -25,8 +25,12 @@ import com.ruoyi.common.core.page.TableDataInfo;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.framework.web.service.AdminSessionRevoker;
 import com.ruoyi.system.domain.SysAdminWechatInvite;
+import com.ruoyi.system.domain.SysGuanjiaSyncOutbox;
 import com.ruoyi.system.service.ISysAdminWechatInviteService;
+import com.ruoyi.web.internal.guanjia.GuanjiaAccountSyncService;
+import com.ruoyi.web.internal.guanjia.GuanjiaReverseRevokeDispatcher;
 
 /**
  * 后台管理员一次性微信邀请管理端接口（必须经 JWT 认证，绝不放行匿名访问）
@@ -40,6 +44,15 @@ public class SysAdminWechatInviteController extends BaseController
 
     @Autowired
     private ISysAdminWechatInviteService inviteService;
+
+    @Autowired(required = false)
+    private AdminSessionRevoker sessionRevoker;
+
+    @Autowired(required = false)
+    private GuanjiaAccountSyncService guanjiaSyncService;
+
+    @Autowired(required = false)
+    private GuanjiaReverseRevokeDispatcher reverseRevokeDispatcher;
 
     /**
      * 创建一次性管理员微信邀请链接
@@ -132,14 +145,51 @@ public class SysAdminWechatInviteController extends BaseController
     }
 
     /**
-     * 解绑指定管理员的后台原生微信绑定
+     * 解绑指定管理员的后台原生微信绑定（同时秒级强踢会话，并对聚英管家托管账号反向安全回推）
      */
     @PreAuthorize("@ss.hasPermi('system:user:edit')")
     @Log(title = "管理员微信绑定", businessType = BusinessType.DELETE)
     @DeleteMapping("/bindings/{userId}")
     public AjaxResult unbind(@PathVariable("userId") Long userId)
     {
-        return toAjax(inviteService.unbindUserWechat(userId, getUserId()));
+        int rows = inviteService.unbindUserWechat(userId, getUserId());
+        if (rows > 0)
+        {
+            if (sessionRevoker != null)
+            {
+                sessionRevoker.revokeUserSessions(userId);
+            }
+            if (guanjiaSyncService != null)
+            {
+                try
+                {
+                    SysGuanjiaSyncOutbox outbox = guanjiaSyncService.enqueueReverseRevokeIfManaged(
+                            userId, SysGuanjiaSyncOutbox.ACTION_UNBIND_WECHAT, getUsername(), "native_unbind_wechat");
+                    if (outbox != null && reverseRevokeDispatcher != null)
+                    {
+                        reverseRevokeDispatcher.triggerAsyncDispatch();
+                    }
+                }
+                catch (RuntimeException ignored)
+                {
+                }
+            }
+        }
+        return toAjax(rows);
+    }
+
+    /**
+     * 查询由聚英管家托管的管理员 userId 列表，供用户管理页展示托管徽章
+     */
+    @PreAuthorize("@ss.hasPermi('system:user:list')")
+    @GetMapping("/managed")
+    public AjaxResult managed()
+    {
+        if (guanjiaSyncService == null)
+        {
+            return success(java.util.Collections.emptyList());
+        }
+        return success(guanjiaSyncService.selectManagedNativeUserIds());
     }
 
     private static String normalizeOrigin(String origin)

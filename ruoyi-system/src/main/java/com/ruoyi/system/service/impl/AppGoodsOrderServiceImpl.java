@@ -187,10 +187,7 @@ public class AppGoodsOrderServiceImpl implements IAppGoodsOrderService
         }
         Integer isSku = goods.getIsSku();
         if (isSku == null || isSku != 1) {
-            BigDecimal unitPrice = "online".equals(goods.getGoodsType()) ? goods.getPrice() : goods.getVipPrice();
-            if (unitPrice == null || unitPrice.signum() <= 0) {
-                throw new ServiceException("商品价格未配置");
-            }
+            BigDecimal unitPrice = GoodsSalePrice.requireOrderUnitPrice(goods);
             BigDecimal total = unitPrice.multiply(BigDecimal.valueOf(order.getGoodsCount()));
             if ("hotel".equals(goods.getGoodsType())) {
                 total = total.multiply(BigDecimal.valueOf(order.getInterCount()));
@@ -330,8 +327,6 @@ public class AppGoodsOrderServiceImpl implements IAppGoodsOrderService
             log.info("旅居下单计价 skuId={}, seq={}, customNight={}, nights={}, rooms={}, roomUnit={}, payable={}",
                     order.getSkuId(), order.getSkuSeqNo(), customNight, nights, rooms, roomUnitPrice, payable);
         }
-        /*order.setMoneyPayable(order.getGoodsList().get(0).getVipPrice());
-        order.setPayMoney(order.getGoodsList().get(0).getVipPrice());*/
         order.setMoneyTotal(order.getMoneyPayable());
         AppGoodsCouponGot usedCoupon = applyCoupon(order, goods);
         if (usedCoupon != null && order.getMoneyPayable().signum() == 0) {

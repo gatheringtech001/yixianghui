@@ -255,6 +255,7 @@ public class AppIndexController extends BaseController {
     public AjaxResult goodsInfo(@PathVariable(name = "goodsId") Long goodsId)
     {
         AppGoods info = goodsService.selectAppGoodsByGoodsId(goodsId);
+        GoodsSalePrice.prepareMiniProgramDetail(info);
         EducationCapacityPolicy.prepareLegacyAvailability(info);
         // C 端不返回停用规格，避免详情可见、下单才提示「已停用」
         if (info != null && info.getOptionList() != null && !info.getOptionList().isEmpty()) {
@@ -533,118 +534,4 @@ public class AppIndexController extends BaseController {
         AppGoodsSkuData info = skuDataService.selectAppGoodsSkuDataByDataId(skuDataId);
         return AjaxResult.success(info);
     }
-
-    /**
-    *
-    *
-  20250503
-  ALTER TABLE `lk-shzxj`.`app_goods_category`
-  ADD COLUMN `is_hot` SMALLINT DEFAULT 0  NOT NULL   COMMENT '是否热门' AFTER `category_icon`,
-  ADD COLUMN `link_type` VARCHAR(50) DEFAULT 'goods'  NULL   COMMENT '链接类型' AFTER `is_hot`,
-  ADD COLUMN `link_id` BIGINT DEFAULT 0  NULL   COMMENT '链接目标ID' AFTER `link_type`;
-  ALTER TABLE `lk-shzxj`.`app_goods`
-  ADD COLUMN `vip_price` DECIMAL(10,2) NULL   COMMENT '会员价' AFTER `price`;
-    *
-    20250511
-  ALTER TABLE `lk-shzxj`.`app_goods`
-  ADD COLUMN `award_golden` INT UNSIGNED NULL   COMMENT '奖励金币' AFTER `award_grand_parent_ratio`;
-    *
-    20250518
-    ALTER TABLE `lk-shzxj`.`app_user_inviter`
-  ADD COLUMN `inviter_type` VARCHAR(50) NULL   COMMENT '邀请人类型' AFTER `total_award`,
-  ADD COLUMN `inviter_card_level` VARCHAR(50) NULL   COMMENT '邀请人会员等级' AFTER `inviter_type`,
-  ADD COLUMN `consultant_name` VARCHAR(50) NULL   COMMENT '顾问姓名' AFTER `inviter_card_level`;
-  字典：顾问状态consultant_status：00待审核；01审核通过；02审核拒绝
-  ALTER TABLE `lk-shzxj`.`app_consultant`
-  ADD COLUMN `remark` VARCHAR(255) NULL   COMMENT '备注' AFTER `status`;
-  *
-  CREATE TABLE `lk-shzxj`.`app_supplier`(
-  `supplier_id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '供应商ID',
-  `supplier_name` VARCHAR(100) COMMENT '供应商名称',
-  `supplier_code` VARCHAR(100) COMMENT '供应商编码',
-  `status` VARCHAR(10) COMMENT '供应商状态',
-  PRIMARY KEY (`supplier_id`)
-) ENGINE=MYISAM CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
-COMMENT='供应商';
-
-* ALTER TABLE `lk-shzxj`.`app_customer_income`
-  ADD COLUMN `customer_id` BIGINT NULL   COMMENT '客户ID' AFTER `remark`;
-  *
-  字典：字符串日期common_date_str：
-  *
-  20250521
-  字典：产品类别 product_type
-  ALTER TABLE `lk-shzxj`.`app_customer`
-  ADD COLUMN `medication_remark` VARCHAR(255) NULL   COMMENT '服用药品名称及使用方式及剂量' AFTER `medication_long`;
-ALTER TABLE `lk-shzxj`.`app_customer`
-  ADD COLUMN `child_pension_month` VARCHAR(50) NULL   COMMENT '子女或其他补贴' AFTER `pension_month`;
-  ALTER TABLE `lk-shzxj`.`app_customer_income`
-  CHANGE `product_type` `product_type` VARCHAR(255) CHARSET utf8mb4 COLLATE utf8mb4_general_ci NULL   COMMENT '提成类别';
-
-*
-20250523
--- ----------------------------
--- 第三方授权表
--- ----------------------------
-drop table if exists sys_auth_user;
-create table sys_auth_user (
-  auth_id           bigint(20)      not null auto_increment    comment '授权ID',
-  uuid              varchar(500)    not null                   comment '第三方平台用户唯一ID',
-  user_id           bigint(20)      not null                   comment '系统用户ID',
-  user_name         VARCHAR(50)     NOT NULL                   COMMENT '登录账号',
-  nick_name         VARCHAR(30)     DEFAULT ''                 COMMENT '用户昵称',
-  avatar            varchar(500)    default ''                 comment '头像地址',
-  email             varchar(255)    default ''                 comment '用户邮箱',
-  source            varchar(255)    default ''                 comment '用户来源',
-  create_time       datetime                                   comment '创建时间',
-  primary key (auth_id)
-) engine=innodb auto_increment=100 comment = '第三方授权表';
-    *
-    *
-    * medication_remark
-
- 20250525
- ALTER TABLE `lk-shzxj`.`app_activity`
-  ADD COLUMN `sign_count` INT NULL   COMMENT '报名人数' AFTER `is_hot`,
-  ADD COLUMN `max_count` INT NULL   COMMENT '允许报名人数' AFTER `sign_count`,
-  ADD COLUMN `sign_end_time` DATETIME NULL   COMMENT '报名截止时间' AFTER `max_count`,
-  ADD COLUMN `activity_time` VARCHAR(255) NULL   COMMENT '活动时间' AFTER `sign_end_time`;
-    *
-  20250529
-  ALTER TABLE `lk-shzxj`.`app_customer`
-  ADD COLUMN `disease_body` VARCHAR(100) NULL   COMMENT '疾病诊断->躯体疾病' AFTER `disease_mental`;
-    *
-  ALTER TABLE `lk-shzxj`.`sys_user`
-  CHANGE `user_name` `user_name` VARCHAR(50) CHARSET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL   COMMENT '用户账号';
-
-*
-  20250603
-  RENAME TABLE `lk-shzxj`.`app_user` TO `lk-shzxj`.`app_user_info`;
-  代码生成：用户信息app_user_info
-  *
-  ALTER TABLE `lk-shzxj`.`app_user_info`
-  CHANGE `golden` `golden` BIGINT(20) UNSIGNED DEFAULT 0  NULL   COMMENT '金币数量',
-  CHANGE `score` `score` BIGINT(20) UNSIGNED DEFAULT 0  NULL   COMMENT '积分数量',
-  CHANGE `money` `money` DECIMAL(10,2) UNSIGNED DEFAULT 0  NOT NULL   COMMENT '钱包',
-  CHANGE `true_name` `true_name` VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''  NULL   COMMENT '真实姓名',
-  CHANGE `idcard` `idcard` VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''  NULL   COMMENT '身份证号',
-  CHANGE `bank_title` `bank_title` VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''  NULL   COMMENT '提现银行',
-  CHANGE `bank_username` `bank_username` VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''  NULL   COMMENT '银行户名',
-  CHANGE `bank_account` `bank_account` VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''  NULL   COMMENT '银行卡号',
-  CHANGE `city` `city` VARCHAR(255) CHARSET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''  NULL   COMMENT '用户所在城市',
-  CHANGE `wexin_account` `wexin_account` VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''  NULL   COMMENT '微信号',
-  CHANGE `weixin_openid` `weixin_openid` VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''  NULL   COMMENT '微信openid',
-  CHANGE `alipay_account` `alipay_account` VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT ''  NULL   COMMENT '支付宝账号';
-
-
-
-     20251019
-     ALTER TABLE `lk-shzxj`.`app_goods_sku_option`
-     ADD COLUMN `option_param` VARCHAR(255) NULL   COMMENT '选项参数' AFTER `option_name`;
-     20251021
-     ALTER TABLE `lk-shzxj`.`app_goods_sku_data`
-     ADD COLUMN `remark` VARCHAR(255) NULL   COMMENT '选项参数' AFTER `data_stock`;
-
-
-     * */
 }

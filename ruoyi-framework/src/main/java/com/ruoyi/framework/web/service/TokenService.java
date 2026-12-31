@@ -54,6 +54,9 @@ public class TokenService
     @Autowired
     private RedisCache redisCache;
 
+    @Autowired(required = false)
+    private AdminSessionRevoker sessionRevoker;
+
     /**
      * 获取用户身份信息
      * 
@@ -101,6 +104,14 @@ public class TokenService
         if (StringUtils.isNotEmpty(token))
         {
             String userKey = getTokenKey(token);
+            if (sessionRevoker != null)
+            {
+                LoginUser existing = redisCache.getCacheObject(userKey);
+                if (existing != null && existing.getUserId() != null)
+                {
+                    sessionRevoker.untrackUserToken(existing.getUserId(), token);
+                }
+            }
             redisCache.deleteObject(userKey);
         }
     }
@@ -152,6 +163,10 @@ public class TokenService
         // 根据uuid将loginUser缓存
         String userKey = getTokenKey(loginUser.getToken());
         redisCache.setCacheObject(userKey, loginUser, expireTime, TimeUnit.MINUTES);
+        if (sessionRevoker != null && loginUser.getUserId() != null)
+        {
+            sessionRevoker.trackUserToken(loginUser.getUserId(), loginUser.getToken());
+        }
     }
 
     /**

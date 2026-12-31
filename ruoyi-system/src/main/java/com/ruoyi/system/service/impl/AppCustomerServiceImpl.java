@@ -441,7 +441,7 @@ public class AppCustomerServiceImpl implements IAppCustomerService
                 retmap.put("insureEvaStatic",insureEvaStatic);
             }
         }catch (Exception ex){
-            ex.printStackTrace();
+            log.error("客户统计数据聚合异常", ex);
         }
         return retmap;
     }

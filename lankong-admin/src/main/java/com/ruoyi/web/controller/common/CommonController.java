@@ -39,12 +39,12 @@ public class CommonController
     private static final String FILE_DELIMETER = ",";
 
     /**
-     * 通用下载请求
+     * 通用下载请求（P0-2 加固：仅允许具备后台导出/管理权限的用户下载，且禁止非超管带 delete=true 删文件）
      * 
      * @param fileName 文件名称
      * @param delete 是否删除
      */
-    //@PreAuthorize("@ss.hasPermi('system:mnp:user')")
+    @PreAuthorize("@ss.hasAnyPermi('system:user:export,system:goods:export,system:order:export,system:user:edit')")
     @GetMapping("/download")
     public void fileDownload(String fileName, Boolean delete, HttpServletResponse response, HttpServletRequest request)
     {
@@ -57,10 +57,11 @@ public class CommonController
             String realFileName = System.currentTimeMillis() + fileName.substring(fileName.indexOf("_") + 1);
             String filePath = RuoYiConfig.getDownloadPath() + fileName;
 
+            response.setHeader("X-Content-Type-Options", "nosniff");
             response.setContentType(MediaType.APPLICATION_OCTET_STREAM_VALUE);
             FileUtils.setAttachmentResponseHeader(response, realFileName);
             FileUtils.writeBytes(filePath, response.getOutputStream());
-            if (delete)
+            if (Boolean.TRUE.equals(delete) && com.ruoyi.common.utils.SecurityUtils.isAdmin(com.ruoyi.common.utils.SecurityUtils.getUserId()))
             {
                 FileUtils.deleteFile(filePath);
             }
@@ -137,8 +138,9 @@ public class CommonController
     }
 
     /**
-     * 本地资源通用下载
+     * 本地资源通用下载（P0-2 加固：收紧为后台管理权限并附加 nosniff 安全头）
      */
+    @PreAuthorize("@ss.hasAnyPermi('system:user:export,system:goods:export,system:order:export,system:user:edit')")
     @GetMapping("/download/resource")
     public void resourceDownload(String resource, HttpServletRequest request, HttpServletResponse response)
             throws Exception
@@ -155,6 +157,7 @@ public class CommonController
             String downloadPath = localPath + StringUtils.substringAfter(resource, Constants.RESOURCE_PREFIX);
             // 下载名称
             String downloadName = StringUtils.substringAfterLast(downloadPath, "/");
+            response.setHeader("X-Content-Type-Options", "nosniff");
             response.setContentType(MediaType.APPLICATION_OCTET_STREAM_VALUE);
             FileUtils.setAttachmentResponseHeader(response, downloadName);
             FileUtils.writeBytes(downloadPath, response.getOutputStream());

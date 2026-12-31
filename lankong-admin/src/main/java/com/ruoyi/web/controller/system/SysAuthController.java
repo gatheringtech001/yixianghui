@@ -1,23 +1,16 @@
 package com.ruoyi.web.controller.system;
 
 import java.io.IOException;
+import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.Map;
 import javax.annotation.PostConstruct;
 import javax.servlet.http.HttpServletRequest;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.ruoyi.system.domain.AppConsultant;
-import com.ruoyi.system.domain.AppUserInviter;
-import com.ruoyi.system.mapper.AppConsultantMapper;
-import com.ruoyi.system.mapper.AppUserInviterMapper;
 import com.ruoyi.system.service.IAppConsultantMnpService;
 import io.swagger.annotations.ApiOperation;
-import me.zhyd.oauth.config.AuthConfig;
-import me.zhyd.oauth.request.AuthWechatMiniProgramRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.util.ObjectUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -47,7 +40,6 @@ import me.zhyd.oauth.model.AuthResponse;
 import me.zhyd.oauth.model.AuthUser;
 import me.zhyd.oauth.request.AuthRequest;
 import me.zhyd.oauth.utils.AuthStateUtils;
-import org.springframework.web.client.RestTemplate;
 
 /**
  * 第三方认证授权处理
@@ -58,6 +50,8 @@ import org.springframework.web.client.RestTemplate;
 @RequestMapping("/system/auth")
 public class SysAuthController extends BaseController
 {
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
     private AuthStateCache authStateCache;
 
     @Autowired
@@ -73,31 +67,7 @@ public class SysAuthController extends BaseController
     private SysUserMapper userMapper;
 
     @Autowired
-    private AppConsultantMapper consultantMapper;
-
-    @Autowired
-    private AppUserInviterMapper userInviterMapper;
-
-    @Autowired
     private IAppConsultantMnpService consultantMnpService;
-
-    @Value("${oauth.gitee.client-id:}")
-    private String giteeClientId;
-
-    @Value("${oauth.gitee.client-secret:}")
-    private String giteeClientSecret;
-
-    @Value("${oauth.gitee.redirect-uri:http://127.0.0.1:80/social-login?source=gitee}")
-    private String giteeRedirectUri;
-
-    @Value("${oauth.github.client-id:}")
-    private String githubClientId;
-
-    @Value("${oauth.github.client-secret:}")
-    private String githubClientSecret;
-
-    @Value("${oauth.github.redirect-uri:http://127.0.0.1:80/social-login?source=github}")
-    private String githubRedirectUri;
 
     @Value("${wx.mnp.appId:${wx.pay.appId:}}")
     private String wechatMiniProgramAppId;
@@ -110,8 +80,7 @@ public class SysAuthController extends BaseController
     @PostConstruct
     private void initAuths()
     {
-        auths.put("gitee", buildAuthConfig(giteeClientId, giteeClientSecret, giteeRedirectUri));
-        auths.put("github", buildAuthConfig(githubClientId, githubClientSecret, githubRedirectUri));
+        // P0-5：仅保留现役 wechat_mnp 授权源，移除废弃 gitee/github 路径
         auths.put("wechat_mnp", buildAuthConfig(wechatMiniProgramAppId, wechatMiniProgramAppSecret, null));
         authStateCache = AuthDefaultStateCache.INSTANCE;
     }
@@ -244,10 +213,10 @@ public class SysAuthController extends BaseController
                     return error("微信用户创建失败，手机号码已存在");
                 }
                 newUser.setCreateBy(source);
-                // todo 该默认密码不允许直接登录
-                newUser.setPassword(SecurityUtils.encryptPassword("123456"));
-                newUser.setRoleIds(new Long[]{102L});  // todo 小程序用户默认普通角色
-                newUser.setDeptId(100L); // todo 默认归属到默认用户
+                // P0-4：使用 32 字节 SecureRandom 不可猜测随机密码替代硬编码 123456
+                newUser.setPassword(SecurityUtils.encryptPassword(generateRandomMnpPassword()));
+                newUser.setRoleIds(new Long[]{102L});  // 小程序用户默认普通角色
+                newUser.setDeptId(100L); // 默认归属到根部门
                 userService.insertUser(newUser);
                 SysUser sessionUser = userService.selectUserByUserName(newUser.getUserName());
                 if (StringUtils.isNull(sessionUser))
@@ -309,80 +278,16 @@ public class SysAuthController extends BaseController
         return toAjax(rows);
     }
 
-    @GetMapping("/wxmnp/login")
-    @ResponseBody
-    public AjaxResult wxmnpLogin(String code, Integer parentUserId) throws IOException {
-        if (StringUtils.isEmpty(code)) {
-            return error("无效code");
+    static String generateRandomMnpPassword()
+    {
+        byte[] bytes = new byte[32];
+        SECURE_RANDOM.nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(64);
+        for (byte b : bytes)
+        {
+            sb.append(String.format("%02x", b & 0xff));
         }
-
-        AuthRequest authRequest = new AuthWechatMiniProgramRequest(AuthConfig.builder()
-                .clientId(wechatMiniProgramAppId)
-                .clientSecret(wechatMiniProgramAppSecret)
-                .ignoreCheckRedirectUri(true)
-                .ignoreCheckState(true)
-                .build());
-//        String url = "https://api.weixin.qq.com/sns/jscode2session?appid=" + appId +
-//                "&secret=" + appSecret +
-//                "&js_code=" + code +
-//                "&grant_type=authorization_code";
-//        RestTemplate restTemplate = new RestTemplate();
-//        String response = restTemplate.getForObject(url, String.class);
-//        System.out.println(response);
-//        // 解析返回的JSON，获取openid和session_key等数据
-//        // 这里可以根据实际情况进行解析和进一步处理，例如存储用户信息等。
-//        JSONObject json = JSONObject.parseObject(response);
-//        //获取微信的OpenId
-//        String openid = json.getString("openid");
-//        String sessionkey = json.getString("session_key");
-//
-//        LambdaQueryWrapper<User> lambdaQueryWrapper = new LambdaQueryWrapper();
-//        lambdaQueryWrapper.eq(User::getOpenId, openid);
-//        User user = userMapper.selectOne(lambdaQueryWrapper); //查询数据库 查询用户信息
-//        WxLoginVO wxLoginVO = new WxLoginVO();
-//        UserLoginVO userLoginVO = new UserLoginVO();
-//        if (user == null) {
-//            //创建用户
-//            User user1 = new User(); //用户信息
-//            user1.setIsAdministrator(0); //系统用户 （用户都是普通用户）
-//            user1.setNickName(RandomGenerate.userName()); //用户名称 随机
-//            String pwd = DigestUtil.md5Hex("123456"); //默认密码：123456
-//            user1.setLoginKey(pwd);
-//            user1.setUserName("11111111111");//登录账号
-//            user1.setPhone("11111111111");//手机号
-//            // user1.setRoleAid(3);
-//            user1.setOpenId(openid); //第三方平台用户唯一ID
-//            user1.setFromMethod("微信小程序");
-//            if (fatherUserAid != null) {
-//                user1.setFatherUserAid(fatherUserAid);
-//            }
-//            userMapper.insert(user1);
-//            if (user1.getAid() != null) {
-//                UserToUserProportion userToUserProportion = new UserToUserProportion();
-//                userToUserProportion.setCurrentUserAid(user1.getAid());
-//                userToUserProportion.setFatherUserAid(fatherUserAid);
-//                userToUserProportionMapper.insert(userToUserProportion);
-//            }
-//            //登录认证
-//            StpUtil.setLoginId(user1.getAid(), "wx");
-//            // 获取当前会话的token值
-//            String token = StpUtil.getTokenValue();
-//            wxLoginVO.setToken(token);
-//            wxLoginVO.setSessionkey(sessionkey);
-//            wxLoginVO.setAid(user1.getAid());
-//            wxLoginVO.setUserType(userTypeMapper.selectById(2));
-//            wxLoginVO.setFatherUserAid(fatherUserAid);
-//            return ResponseWrapper.markCustomSuccess("请授权", wxLoginVO);
-//        }
-//        //登录认证
-//        StpUtil.setLoginId(user.getAid(), "wx");
-//        // 获取当前会话的token值
-//        String token = StpUtil.getTokenValue();
-//        userLoginVO.setToken(token);
-//        BeanUtil.copyProperties(user, userLoginVO);
-//        userLoginVO.setUserType(userTypeMapper.selectById(user.getTypeAid()));
-//        return ResponseWrapper.markSuccess(userLoginVO);
-        return null; // 或者返回处理后的数据，比如用户的session信息等。
+        return sb.toString();
     }
 
     private Long resolveParentUserId(HttpServletRequest request)

@@ -109,6 +109,49 @@ class GoodsOrderIntegrityTest {
     }
 
     @Test
+    void educationUsesStoredPriceWhenVipPriceIsMissingOrNonPositive() {
+        AppGoodsOrder request = educationRequest();
+        request.setPayMoney(new BigDecimal("0.01"));
+        request.setMoneyPayable(new BigDecimal("0.02"));
+        for (BigDecimal invalid : new BigDecimal[]{null, BigDecimal.ZERO, BigDecimal.ONE.negate()}) {
+            goods.setVipPrice(invalid);
+            AppGoodsOrder created = service.insertAppGoodsOrder(request);
+            assertEquals(new BigDecimal("100.00"), created.getMoneyPayable());
+            assertEquals(new BigDecimal("100.00"), created.getOrderDetailList().get(0).getGoodsMoney());
+        }
+    }
+
+    @Test
+    void explicitPositiveVipPriceWinsForEducation() {
+        AppGoodsOrder request = educationRequest();
+        goods.setVipPrice(new BigDecimal("80.00"));
+        assertEquals(new BigDecimal("80.00"), service.insertAppGoodsOrder(request).getPayMoney());
+    }
+
+    @Test
+    void educationRejectsMissingOrNonPositivePricesBeforeWriting() {
+        AppGoodsOrder request = educationRequest();
+        for (BigDecimal invalid : new BigDecimal[]{null, BigDecimal.ZERO, BigDecimal.ONE.negate()}) {
+            goods.setPrice(invalid);
+            goods.setVipPrice(invalid);
+            assertEquals("商品价格未配置", assertThrows(ServiceException.class,
+                    () -> service.insertAppGoodsOrder(request)).getMessage());
+        }
+        verify(goodsMapper, never()).reserveStock(anyLong(), anyLong());
+        verify(orders, never()).insertAppGoodsOrder(any());
+    }
+
+    private AppGoodsOrder educationRequest() {
+        goods.setGoodsType("education");
+        goods.setEducationExt(new AppGoodsEducationExt());
+        goods.setStock(10L);
+        AppGoodsOrder request = request();
+        request.setContactName("合成测试");
+        request.setContactPhone("10000000000");
+        return request;
+    }
+
+    @Test
     void rejectsNonPositiveQuantityBeforeReservingStock() {
         AppGoodsOrder request = request();
         request.setGoodsCount(-1L);

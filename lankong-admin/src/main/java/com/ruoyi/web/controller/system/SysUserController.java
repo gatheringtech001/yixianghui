@@ -30,7 +30,11 @@ import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.poi.ExcelUtil;
+import com.ruoyi.framework.web.service.AdminSessionRevoker;
 import com.ruoyi.system.domain.AppCustomer;
+import com.ruoyi.system.domain.SysGuanjiaSyncOutbox;
+import com.ruoyi.web.internal.guanjia.GuanjiaAccountSyncService;
+import com.ruoyi.web.internal.guanjia.GuanjiaReverseRevokeDispatcher;
 
 /**
  * 用户信息
@@ -55,6 +59,15 @@ public class SysUserController extends BaseController
 
     @Autowired
     private IAppCustomerService customerService;
+
+    @Autowired(required = false)
+    private AdminSessionRevoker sessionRevoker;
+
+    @Autowired(required = false)
+    private GuanjiaAccountSyncService guanjiaSyncService;
+
+    @Autowired(required = false)
+    private GuanjiaReverseRevokeDispatcher reverseRevokeDispatcher;
 
     /**
      * 获取用户列表
@@ -146,6 +159,11 @@ public class SysUserController extends BaseController
         {
             return error("新增用户'" + user.getUserName() + "'失败，邮箱账号已存在");
         }
+        String pwdError = validateAdminPasswordStrength(user.getPassword());
+        if (pwdError != null)
+        {
+            return error(pwdError);
+        }
         user.setCreateBy(getUsername());
         user.setPassword(SecurityUtils.encryptPassword(user.getPassword()));
         int rows = userService.insertUser(user);
@@ -181,12 +199,26 @@ public class SysUserController extends BaseController
         {
             return error("修改用户'" + user.getUserName() + "'失败，邮箱账号已存在");
         }
+        SysUser before = userService.selectUserById(user.getUserId());
         user.setUpdateBy(getUsername());
         int rows = userService.updateUser(user);
         if (rows > 0 && user.getLiveAddress() != null)
         {
             customerService.saveLiveAddressByUserId(
                 user.getUserId(), user.getLiveAddress(), user.getNickName(), user.getPhonenumber());
+        }
+        if (rows > 0)
+        {
+            boolean disabled = "1".equals(user.getStatus());
+            boolean roleChanged = hasRoleChanged(before, user.getRoleIds());
+            if ((disabled || roleChanged) && sessionRevoker != null)
+            {
+                sessionRevoker.revokeUserSessions(user.getUserId());
+            }
+            if (disabled)
+            {
+                notifyGuanjiaReverseRevoke(user.getUserId(), SysGuanjiaSyncOutbox.ACTION_DISABLE_USER, "edit_disable");
+            }
         }
         return toAjax(rows);
     }
@@ -203,7 +235,19 @@ public class SysUserController extends BaseController
         {
             return error("当前用户不能删除");
         }
-        return toAjax(userService.deleteUserByIds(userIds));
+        int rows = userService.deleteUserByIds(userIds);
+        if (rows > 0 && userIds != null)
+        {
+            for (Long uid : userIds)
+            {
+                if (sessionRevoker != null)
+                {
+                    sessionRevoker.revokeUserSessions(uid);
+                }
+                notifyGuanjiaReverseRevoke(uid, SysGuanjiaSyncOutbox.ACTION_DISABLE_USER, "user_removed");
+            }
+        }
+        return toAjax(rows);
     }
 
     /**
@@ -216,9 +260,19 @@ public class SysUserController extends BaseController
     {
         userService.checkUserAllowed(user);
         userService.checkUserDataScope(user.getUserId());
+        String pwdError = validateAdminPasswordStrength(user.getPassword());
+        if (pwdError != null)
+        {
+            return error(pwdError);
+        }
         user.setPassword(SecurityUtils.encryptPassword(user.getPassword()));
         user.setUpdateBy(getUsername());
-        return toAjax(userService.resetPwd(user));
+        int rows = userService.resetPwd(user);
+        if (rows > 0 && sessionRevoker != null)
+        {
+            sessionRevoker.revokeUserSessions(user.getUserId());
+        }
+        return toAjax(rows);
     }
 
     /**
@@ -232,7 +286,16 @@ public class SysUserController extends BaseController
         userService.checkUserAllowed(user);
         userService.checkUserDataScope(user.getUserId());
         user.setUpdateBy(getUsername());
-        return toAjax(userService.updateUserStatus(user));
+        int rows = userService.updateUserStatus(user);
+        if (rows > 0 && "1".equals(user.getStatus()))
+        {
+            if (sessionRevoker != null)
+            {
+                sessionRevoker.revokeUserSessions(user.getUserId());
+            }
+            notifyGuanjiaReverseRevoke(user.getUserId(), SysGuanjiaSyncOutbox.ACTION_DISABLE_USER, "status_disabled");
+        }
+        return toAjax(rows);
     }
 
     /**
@@ -261,6 +324,10 @@ public class SysUserController extends BaseController
         userService.checkUserDataScope(userId);
         roleService.checkRoleDataScope(roleIds);
         userService.insertUserAuth(userId, roleIds);
+        if (sessionRevoker != null)
+        {
+            sessionRevoker.revokeUserSessions(userId);
+        }
         return success();
     }
 
@@ -272,6 +339,68 @@ public class SysUserController extends BaseController
     public AjaxResult deptTree(SysDept dept)
     {
         return success(deptService.selectDeptTreeList(dept));
+    }
+
+    private void notifyGuanjiaReverseRevoke(Long userId, String action, String reason)
+    {
+        if (guanjiaSyncService == null || userId == null)
+        {
+            return;
+        }
+        try
+        {
+            SysGuanjiaSyncOutbox outbox = guanjiaSyncService.enqueueReverseRevokeIfManaged(
+                    userId, action, getUsername(), reason);
+            if (outbox != null && reverseRevokeDispatcher != null)
+            {
+                reverseRevokeDispatcher.triggerAsyncDispatch();
+            }
+        }
+        catch (RuntimeException ignored)
+        {
+            // 反向同步失败由定时补偿器兜底，不阻塞主业务
+        }
+    }
+
+    private static boolean hasRoleChanged(SysUser before, Long[] newRoleIds)
+    {
+        if (newRoleIds == null)
+        {
+            return false;
+        }
+        java.util.Set<Long> oldSet = new java.util.HashSet<Long>();
+        if (before != null && before.getRoles() != null)
+        {
+            for (SysRole r : before.getRoles())
+            {
+                if (r != null && r.getRoleId() != null)
+                {
+                    oldSet.add(r.getRoleId());
+                }
+            }
+        }
+        java.util.Set<Long> newSet = new java.util.HashSet<Long>();
+        for (Long id : newRoleIds)
+        {
+            if (id != null)
+            {
+                newSet.add(id);
+            }
+        }
+        return !oldSet.equals(newSet);
+    }
+
+    static String validateAdminPasswordStrength(String rawPassword)
+    {
+        if (rawPassword == null || rawPassword.length() < 8 || rawPassword.length() > 20)
+        {
+            return "管理员密码长度必须为 8 至 20 位";
+        }
+        if (!rawPassword.matches(".*[a-zA-Z].*") || !rawPassword.matches(".*\\d.*"))
+        {
+            return "管理员密码必须同时包含字母和数字";
+        }
+        return null;
     }
 
 }
