@@ -10,6 +10,25 @@ import org.springframework.stereotype.Component;
 /** Direct official-account OAuth; never logs URLs, codes, secrets or OpenIDs. */
 @Component
 public class NativeWechatClient {
+    /** Read-only OAuth identity value object; never exposes raw OpenID. */
+    public static final class WechatOAuthIdentity {
+        private final String subject;
+        private final String unionId;
+
+        public WechatOAuthIdentity(String subject, String unionId) {
+            this.subject = subject;
+            this.unionId = unionId;
+        }
+
+        public String getSubject() {
+            return subject;
+        }
+
+        public String getUnionId() {
+            return unionId;
+        }
+    }
+
     /** Only the numeric WeChat error is retained; response text may contain identifiers. */
     public static class AuthorizationException extends IOException {
         private final int errorCode;
@@ -20,6 +39,9 @@ public class NativeWechatClient {
         return (HttpURLConnection) new URL(url).openConnection();
     }
     public String exchange(String appId, String secret, String code) throws IOException {
+        return exchangeIdentity(appId, secret, code).getSubject();
+    }
+    public WechatOAuthIdentity exchangeIdentity(String appId, String secret, String code) throws IOException {
         String url = "https://api.weixin.qq.com/sns/oauth2/access_token?appid=" + encode(appId)
                 + "&secret=" + encode(secret) + "&code=" + encode(code) + "&grant_type=authorization_code";
         HttpURLConnection c = connect(url);
@@ -41,7 +63,11 @@ public class NativeWechatClient {
                 if (data == null || openId == null || !openId.matches("[A-Za-z0-9_-]{8,200}")) {
                     throw new IOException("Invalid WeChat response");
                 }
-                return subject(appId, openId);
+                String unionId = data.getString("unionid");
+                if (unionId != null && !unionId.matches("[A-Za-z0-9_-]{8,200}")) {
+                    unionId = null;
+                }
+                return new WechatOAuthIdentity(subject(appId, openId), unionId);
             }
         } finally { c.disconnect(); }
     }

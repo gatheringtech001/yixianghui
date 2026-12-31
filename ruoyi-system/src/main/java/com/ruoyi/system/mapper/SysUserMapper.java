@@ -177,4 +177,13 @@ public interface SysUserMapper
      * @return 结果
      */
     public int deleteAuthUser(Long authId);
+
+    /**
+     * 按归属用户安全删除第三方授权信息（防止 IDOR 越权解绑他人账号）
+     *
+     * @param authId 授权编号
+     * @param userId 归属用户编号
+     * @return 结果
+     */
+    public int deleteAuthUserByUserId(@Param("authId") Long authId, @Param("userId") Long userId);
 }

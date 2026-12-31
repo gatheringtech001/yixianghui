@@ -103,6 +103,21 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 		<if test="deptId != null and deptId != 0">
 			AND (u.dept_id = #{deptId} OR u.dept_id IN ( SELECT t.dept_id FROM sys_dept t WHERE find_in_set(#{deptId}, ancestors) ))
 		</if>
+		<if test="params.onlyBackendAdmin != null and (params.onlyBackendAdmin == 'true' or params.onlyBackendAdmin == '1')">
+			AND (
+				u.user_id = 1
+				OR EXISTS (
+					SELECT 1
+					FROM sys_user_role ur_adm
+					INNER JOIN sys_role r_adm ON r_adm.role_id = ur_adm.role_id
+					WHERE ur_adm.user_id = u.user_id
+					  AND r_adm.del_flag = '0'
+					  AND r_adm.status = '0'
+					  AND r_adm.role_id != 102
+					  AND lower(r_adm.role_key) NOT IN ('mnp_user', 'wx_mnp', 'miniprogram', 'mini_program')
+				)
+			)
+		</if>
 		<!-- 数据范围过滤 -->
 		${params.dataScope}
 	</select>
@@ -201,7 +216,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
  			<if test="status != null and status != ''">#{status},</if>
  			<if test="createBy != null and createBy != ''">#{createBy},</if>
  			<if test="remark != null and remark != ''">#{remark},</if>
- 			sysdate()
+ 			current_timestamp
  		)
 	</insert>
 	
@@ -306,6 +321,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
 	<delete id="deleteAuthUser" parameterType="Long">
  		delete from sys_auth_user where auth_id = #{authId}
+ 	</delete>
+
+	<delete id="deleteAuthUserByUserId">
+ 		delete from sys_auth_user where auth_id = #{authId} and user_id = #{userId}
  	</delete>
 	
 </mapper>

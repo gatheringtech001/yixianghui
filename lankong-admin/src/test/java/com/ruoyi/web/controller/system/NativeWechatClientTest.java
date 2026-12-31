@@ -23,6 +23,19 @@ class NativeWechatClientTest {
         Connection c=new Connection("{\"openid\":\"synthetic_openid\",\"access_token\":\"DO_NOT_EXPOSE\"}");
         assertEquals("31ecf49407cd34e9cabc9a62eb85d08fe27cd7e20eb64eb50799ff6d411461df",client(c).exchange("wx1234567890abcdef","secret","code"));assertTrue(c.closed);
     }
+    @Test void exchangeIdentityParsesOptionalUnionIdWithoutExposingOpenId() throws Exception {
+        Connection withUnion = new Connection("{\"openid\":\"synthetic_openid\",\"unionid\":\"oUnion_12345678\"}");
+        NativeWechatClient.WechatOAuthIdentity id1 = client(withUnion).exchangeIdentity("wx1234567890abcdef", "secret", "code");
+        assertEquals("31ecf49407cd34e9cabc9a62eb85d08fe27cd7e20eb64eb50799ff6d411461df", id1.getSubject());
+        assertEquals("oUnion_12345678", id1.getUnionId());
+        assertTrue(withUnion.closed);
+
+        Connection withoutUnion = new Connection("{\"openid\":\"synthetic_openid\"}");
+        NativeWechatClient.WechatOAuthIdentity id2 = client(withoutUnion).exchangeIdentity("wx1234567890abcdef", "secret", "code");
+        assertEquals("31ecf49407cd34e9cabc9a62eb85d08fe27cd7e20eb64eb50799ff6d411461df", id2.getSubject());
+        assertNull(id2.getUnionId());
+        assertTrue(withoutUnion.closed);
+    }
     @Test void subjectMatchesGoldenValuesFromLegacyNodeStoreDigest() {
         // Generated using the original store.mjs digest(), independently of this Java implementation.
         assertEquals("31ecf49407cd34e9cabc9a62eb85d08fe27cd7e20eb64eb50799ff6d411461df",NativeWechatClient.subject("wx1234567890abcdef","synthetic_openid"));

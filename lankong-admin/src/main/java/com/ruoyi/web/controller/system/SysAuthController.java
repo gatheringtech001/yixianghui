@@ -282,12 +282,31 @@ public class SysAuthController extends BaseController
     }
 
     /**
-     * 取消授权
+     * 取消授权（P0-1 安全加固：强制校验当前登录用户，非管理员仅允许解绑归属本人的授权记录）
      */
     @DeleteMapping(value = "/unlock/{authId}")
-    public AjaxResult unlockAuth(@PathVariable Long authId)
+    public AjaxResult unlockAuth(@PathVariable Long authId, HttpServletRequest request)
     {
-        return toAjax(userMapper.deleteAuthUser(authId));
+        if (authId == null || authId <= 0L)
+        {
+            return AjaxResult.error(com.ruoyi.common.constant.HttpStatus.BAD_REQUEST, "授权编号无效");
+        }
+        LoginUser loginUser = tokenService.getLoginUser(request);
+        if (StringUtils.isNull(loginUser) || loginUser.getUserId() == null)
+        {
+            return AjaxResult.error(com.ruoyi.common.constant.HttpStatus.UNAUTHORIZED, "未登录，禁止解绑第三方授权");
+        }
+        boolean canManageAll = SecurityUtils.isAdmin(loginUser.getUserId())
+                || (loginUser.getPermissions() != null
+                    && SecurityUtils.hasPermi(loginUser.getPermissions(), "system:user:edit"));
+        int rows = canManageAll
+                ? userMapper.deleteAuthUser(authId)
+                : userMapper.deleteAuthUserByUserId(authId, loginUser.getUserId());
+        if (rows <= 0)
+        {
+            return AjaxResult.error(com.ruoyi.common.constant.HttpStatus.FORBIDDEN, "授权记录不存在或无权解绑他人账号");
+        }
+        return toAjax(rows);
     }
 
     @GetMapping("/wxmnp/login")

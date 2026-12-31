@@ -31,6 +31,8 @@ import Layout from '@/layout'
 // 公共路由
 export const constantRoutes = [
   { path: '/guanjia-login', component: () => import('@/views/guanjiaLogin'), hidden: true },
+  { path: '/admin-invite', component: () => import('@/views/adminInvite'), hidden: true },
+  { path: '/admin-invite/complete', component: () => import('@/views/adminInvite'), hidden: true },
   {
     path: '/redirect',
     component: Layout,
