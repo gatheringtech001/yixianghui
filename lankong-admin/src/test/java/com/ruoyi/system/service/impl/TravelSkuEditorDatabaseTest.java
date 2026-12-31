@@ -260,7 +260,11 @@ class TravelSkuEditorDatabaseTest {
         assertTrue(page.get(0).getFeatures().isEmpty());
         assertEquals(1, page.get(1).getFeatures().size());
         assertEquals("所选概况", page.get(1).getFeatures().get(0).getContent());
-        assertTrue(service.selectAppGoodsList(new AppGoods()).get(0).getFeatures().isEmpty());
+        AppGoods descQuery = new AppGoods();
+        descQuery.getParams().put("catalogPriceDirection", "desc");
+        List<AppGoods> descPage = service.selectAppGoodsList(descQuery);
+        assertEquals(3, descPage.size());
+        assertTrue(descPage.stream().filter(g -> g.getGoodsId() == 8L).findFirst().get().getFeatures().isEmpty());
         assertEquals(3, service.selectAppGoodsByGoodsId(7L).getFeatures().size());
     }
 
