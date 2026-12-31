@@ -1,6 +1,7 @@
 package com.ruoyi.system.service.impl;
 
 import java.util.List;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -53,6 +54,17 @@ public class AppCardServiceImpl implements IAppCardService
     @Override
     public int insertAppCard(AppCard appCard)
     {
+        String key = appCard.getCardKey() == null ? "" : appCard.getCardKey().trim();
+        if (key.isEmpty()) {
+            throw new ServiceException("请输入卡片标识");
+        }
+        AppCard existing = new AppCard();
+        existing.setCardKey(key);
+        if (!appCardMapper.selectAppCardList(existing).isEmpty()) {
+            throw new ServiceException("卡片标识已存在，请使用新的标识");
+        }
+        appCard.setCardId(null);
+        appCard.setCardKey(key);
         appCard.setCreateTime(DateUtils.getNowDate());
         return appCardMapper.insertAppCard(appCard);
     }

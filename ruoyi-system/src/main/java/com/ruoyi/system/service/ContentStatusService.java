@@ -1,7 +1,12 @@
 package com.ruoyi.system.service;
 
+import java.math.BigDecimal;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.system.domain.AppGoods;
+import com.ruoyi.system.domain.GoodsSalePrice;
+import com.ruoyi.system.mapper.AppGoodsMapper;
 import com.ruoyi.system.mapper.ContentStatusMapper;
 
 /**
@@ -11,16 +16,27 @@ import com.ruoyi.system.mapper.ContentStatusMapper;
 public class ContentStatusService
 {
     private final ContentStatusMapper mapper;
+    private final AppGoodsMapper goodsMapper;
 
-    public ContentStatusService(ContentStatusMapper mapper)
+    public ContentStatusService(ContentStatusMapper mapper, AppGoodsMapper goodsMapper)
     {
         this.mapper = mapper;
+        this.goodsMapper = goodsMapper;
     }
 
+    @Transactional
     public int updateGoods(Long id, String status)
     {
         validate(id, status);
-        return mapper.updateGoodsStatus(id, status);
+        BigDecimal vipPriceToBackfill = null;
+        if ("1".equals(status)) {
+            AppGoods goods = goodsMapper.selectRetailGoodsForUpdate(id);
+            if (goods == null) return 0;
+            if (!Integer.valueOf(1).equals(goods.getIsSku())) {
+                vipPriceToBackfill = GoodsSalePrice.vipPriceToBackfillOnPublication(goods.getPrice(), goods.getVipPrice());
+            }
+        }
+        return mapper.updateGoodsStatus(id, status, vipPriceToBackfill);
     }
 
     public int updateActivity(Long id, String status)

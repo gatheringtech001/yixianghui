@@ -1,3 +1,4 @@
+.listing-row-actions .cell { white-space: nowrap; }
 .listing-identity { display: flex !important; align-items: center; gap: 12px; min-width: 0; white-space: normal; }
 .listing-identity > div { min-width: 0; }.listing-identity strong { display: block; color: #303133; line-height: 1.6; overflow-wrap: anywhere; }
 .listing-identity small, .listing-secondary { display: block; color: #909399; font-size: 12px; line-height: 1.7; white-space: normal; }
@@ -8,7 +9,7 @@
 .editor-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .listing-mobile { display: none; }.listing-mobile-card { border: 1px solid #ebeef5; border-radius: 6px; background: #fff; padding: 16px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .listing-mobile-heading { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }.listing-mobile-heading strong { min-width: 0; line-height: 1.6; }.listing-mobile-heading .el-tag { flex-shrink: 0; }
-.listing-mobile-card p { color: #606266; font-size: 13px; line-height: 1.7; margin: 8px 0; }.listing-mobile-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }.listing-mobile-actions .el-button + .el-button { margin-left: 0; }
+.listing-mobile-card p { color: #606266; font-size: 13px; line-height: 1.7; margin: 8px 0; }.listing-mobile-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }.listing-mobile-actions .el-button + .el-button { margin-left: 0; }
 .review-tabs { margin-bottom: 12px; }.review-detail-summary { border: 1px solid #ebeef5; border-radius: 4px; padding: 12px 16px; margin-bottom: 20px; line-height: 1.9; }.review-detail-summary p { margin: 0; }
 @media (max-width: 767px) {
   .listing-desktop { display: none !important; }.listing-mobile { display: block; }

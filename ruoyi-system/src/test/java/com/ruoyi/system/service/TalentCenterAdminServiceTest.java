@@ -1,5 +1,6 @@
 package com.ruoyi.system.service;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collections;
@@ -18,6 +19,8 @@ import com.ruoyi.system.domain.talent.TalentCenterResource;
 import com.ruoyi.system.domain.talent.TalentCenterStatusRequest;
 import com.ruoyi.system.domain.SysAuthUser;
 import com.ruoyi.system.mapper.TalentCenterResourceMapper;
+import com.ruoyi.system.mapper.AppGoodsMapper;
+import com.ruoyi.system.domain.AppGoods;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,6 +30,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -34,6 +38,7 @@ import static org.mockito.Mockito.when;
 class TalentCenterAdminServiceTest
 {
     private TalentCenterResourceMapper mapper;
+    private AppGoodsMapper goodsMapper;
     private ISysMenuService menuService;
     private RedisCache redisCache;
     private TalentCenterAdminService service;
@@ -42,9 +47,10 @@ class TalentCenterAdminServiceTest
     void setUp()
     {
         mapper = mock(TalentCenterResourceMapper.class);
+        goodsMapper = mock(AppGoodsMapper.class);
         menuService = mock(ISysMenuService.class);
         redisCache = mock(RedisCache.class);
-        service = new TalentCenterAdminService(mapper, menuService, redisCache);
+        service = new TalentCenterAdminService(mapper, menuService, redisCache, goodsMapper);
         when(redisCache.setCacheObjectIfAbsent(anyString(), eq("accepted"), eq(24L), any())).thenReturn(true);
         when(mapper.insertAudit(any())).thenAnswer(invocation -> {
             TalentCenterAudit audit = invocation.getArgument(0);
@@ -141,7 +147,11 @@ class TalentCenterAdminServiceTest
         TalentCenterResource before = resource(8L, "0");
         TalentCenterResource after = resource(8L, "1");
         when(mapper.getGoods(8L)).thenReturn(before, after);
-        when(mapper.updateGoodsStatus(8L, "0", "1")).thenReturn(1);
+        AppGoods product = new AppGoods();
+        product.setStatus("0");
+        product.setPrice(new BigDecimal("300.00"));
+        when(goodsMapper.selectRetailGoodsForUpdate(8L)).thenReturn(product);
+        when(mapper.updateGoodsStatus(8L, "0", "1", product.getPrice())).thenReturn(1);
 
         TalentCenterResource result = service.updateStatus("goods", 8L,
                 "talent-user-editor", request("0", "1"), "idem-key-0004", "talent-service", "127.0.0.1");
@@ -149,12 +159,31 @@ class TalentCenterAdminServiceTest
         assertEquals("1", result.getStatus());
         verify(mapper).selectEnabledActorByActorId("talent-user-editor");
         verify(mapper).updateAuditActor(99L, 104L);
-        verify(mapper).updateGoodsStatus(8L, "0", "1");
+        verify(mapper).updateGoodsStatus(8L, "0", "1", product.getPrice());
         verify(mapper).finishAudit(99L, "0", "1", "SUCCESS");
         ArgumentCaptor<TalentCenterAudit> captor = ArgumentCaptor.forClass(TalentCenterAudit.class);
         verify(mapper).insertAudit(captor.capture());
         assertEquals(null, captor.getValue().getActorUserId());
         assertEquals(64, captor.getValue().getIdempotencyKeyHash().length());
+    }
+
+    @Test
+    void refusesToPublishAnUnpricedProductAndAuditsTheDenial()
+    {
+        allowEditor("talent-user-editor", 104L);
+        when(mapper.getGoods(8L)).thenReturn(resource(8L, "0"));
+        AppGoods product = new AppGoods();
+        product.setStatus("0");
+        when(goodsMapper.selectRetailGoodsForUpdate(8L)).thenReturn(product);
+
+        TalentCenterApiException error = assertThrows(TalentCenterApiException.class,
+                () -> service.updateStatus("goods", 8L, "talent-user-editor", request("0", "1"),
+                        "idem-key-0006", "talent-service", "127.0.0.1"));
+
+        assertEquals(400, error.getHttpStatus());
+        assertEquals("上架前请填写大于 0 的价格", error.getMessage());
+        verify(mapper, never()).updateGoodsStatus(eq(8L), eq("0"), eq("1"), any());
+        verify(mapper).finishAudit(99L, "0", "1", "INVALID_PRICE");
     }
 
     @Test
@@ -165,13 +194,13 @@ class TalentCenterAdminServiceTest
         when(menuService.selectMenuPermsByUserId(108L))
                 .thenReturn(setOf("service:content:goods:status"));
         when(mapper.getGoods(108L)).thenReturn(resource(108L, "1"), resource(108L, "0"));
-        when(mapper.updateGoodsStatus(108L, "1", "0")).thenReturn(1);
+        when(mapper.updateGoodsStatus(108L, "1", "0", null)).thenReturn(1);
 
         TalentCenterResource result = service.updateStatus("goods", 108L,
                 "talent-user-admin", request("1", "0"), "idem-key-0108", "talent-service", "127.0.0.1");
 
         assertEquals("0", result.getStatus());
-        verify(mapper).updateGoodsStatus(108L, "1", "0");
+        verify(mapper).updateGoodsStatus(108L, "1", "0", null);
     }
 
     @Test
