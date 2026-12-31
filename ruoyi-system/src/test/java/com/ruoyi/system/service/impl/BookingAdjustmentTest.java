@@ -60,7 +60,9 @@ class BookingAdjustmentTest {
         when(refunds.createAllocation(anyMap())).thenAnswer(call -> refund(call.getArgument(0), Status.PROCESSING));
     }
 
-    @AfterEach void close() { db.execute("SHUTDOWN"); }
+    @AfterEach void close() {
+        try { db.execute("SHUTDOWN"); } catch (RuntimeException ignored) { }
+    }
 
     @Test void pendingReservationsMatchExactPaymentReferenceAndBusinessType() {
         db.update("INSERT INTO app_activity_order VALUES (2,5,7,3,'0','0',0,30,'Pending-AbC')");

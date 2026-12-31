@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.SysAdminWechatInviteMapper">
+
+    <resultMap id="SysAdminWechatInviteResult" type="com.ruoyi.system.domain.SysAdminWechatInvite">
+        <id     property="inviteId"         column="invite_id" />
+        <result property="tokenHash"        column="token_hash" />
+        <result property="tokenPrefix"      column="token_prefix" />
+        <result property="presetRoleId"     column="preset_role_id" />
+        <result property="presetDeptId"     column="preset_dept_id" />
+        <result property="inviterUserId"    column="inviter_user_id" />
+        <result property="inviteeLabel"     column="invitee_label" />
+        <result property="expiresAt"        column="expires_at" />
+        <result property="consumedAt"       column="consumed_at" />
+        <result property="consumedUserId"   column="consumed_user_id" />
+        <result property="revokedAt"        column="revoked_at" />
+        <result property="revokedBy"        column="revoked_by" />
+        <result property="createdAt"        column="created_at" />
+        <result property="presetRoleName"   column="preset_role_name" />
+        <result property="presetDeptName"   column="preset_dept_name" />
+        <result property="inviterUserName"  column="inviter_user_name" />
+        <result property="inviterNickName"  column="inviter_nick_name" />
+        <result property="consumedUserName" column="consumed_user_name" />
+        <result property="consumedNickName" column="consumed_nick_name" />
+    </resultMap>
+
+    <resultMap id="SysAdminWechatBindingResult" type="com.ruoyi.system.domain.SysAdminWechatBinding">
+        <id     property="bindingId"         column="binding_id" />
+        <result property="userId"            column="user_id" />
+        <result property="appId"             column="app_id" />
+        <result property="subjectHash"       column="subject_hash" />
+        <result property="unionIdHash"       column="union_id_hash" />
+        <result property="activeSubjectHash" column="active_subject_hash" />
+        <result property="activeUserId"      column="active_user_id" />
+        <result property="inviteId"          column="invite_id" />
+        <result property="status"            column="status" />
+        <result property="createdBy"         column="created_by" />
+        <result property="createdAt"         column="created_at" />
+        <result property="revokedAt"         column="revoked_at" />
+    </resultMap>
+
+    <sql id="selectInviteJoinVo">
+        select i.invite_id, i.token_hash, i.token_prefix, i.preset_role_id, i.preset_dept_id,
+               i.inviter_user_id, i.invitee_label, i.expires_at, i.consumed_at, i.consumed_user_id,
+               i.revoked_at, i.revoked_by, i.created_at,
+               r.role_name as preset_role_name,
+               d.dept_name as preset_dept_name,
+               inv.user_name as inviter_user_name,
+               inv.nick_name as inviter_nick_name,
+               cu.user_name as consumed_user_name,
+               cu.nick_name as consumed_nick_name
+        from sys_admin_wechat_invite i
+            left join sys_role r on r.role_id = i.preset_role_id
+            left join sys_dept d on d.dept_id = i.preset_dept_id
+            left join sys_user inv on inv.user_id = i.inviter_user_id
+            left join sys_user cu on cu.user_id = i.consumed_user_id
+    </sql>
+
+    <insert id="insertInvite" parameterType="com.ruoyi.system.domain.SysAdminWechatInvite"
+            useGeneratedKeys="true" keyProperty="inviteId">
+        insert into sys_admin_wechat_invite (
+            token_hash, token_prefix, preset_role_id, preset_dept_id,
+            inviter_user_id, invitee_label, expires_at, created_at
+        ) values (
+            #{tokenHash}, #{tokenPrefix}, #{presetRoleId}, #{presetDeptId},
+            #{inviterUserId}, #{inviteeLabel}, #{expiresAt}, #{createdAt}
+        )
+    </insert>
+
+    <select id="selectInviteById" resultMap="SysAdminWechatInviteResult">
+        <include refid="selectInviteJoinVo" />
+        where i.invite_id = #{inviteId}
+    </select>
+
+    <select id="selectInviteByTokenHash" resultMap="SysAdminWechatInviteResult">
+        <include refid="selectInviteJoinVo" />
+        where i.token_hash = #{tokenHash}
+    </select>
+
+    <select id="selectInviteList" resultMap="SysAdminWechatInviteResult">
+        <include refid="selectInviteJoinVo" />
+        <where>
+            <if test="inviterUserId != null">
+                and i.inviter_user_id = #{inviterUserId}
+            </if>
+            <if test="inviteeLabel != null and inviteeLabel != ''">
+                and i.invitee_label like concat('%', #{inviteeLabel}, '%')
+            </if>
+        </where>
+        order by i.invite_id desc
+    </select>
+
+    <update id="revokeInvite">
+        update sys_admin_wechat_invite
+        set revoked_at = #{now},
+            revoked_by = #{revokedBy}
+        where invite_id = #{inviteId}
+          and consumed_at is null
+          and revoked_at is null
+    </update>
+
+    <update id="consumeInvite">
+        update sys_admin_wechat_invite
+        set consumed_at = #{now},
+            consumed_user_id = #{consumedUserId}
+        where invite_id = #{inviteId}
+          and token_hash = #{tokenHash}
+          and consumed_at is null
+          and revoked_at is null
+          and expires_at &gt; #{now}
+    </update>
+
+    <insert id="insertBinding" parameterType="com.ruoyi.system.domain.SysAdminWechatBinding"
+            useGeneratedKeys="true" keyProperty="bindingId">
+        insert into sys_admin_wechat_binding (
+            user_id, app_id, subject_hash, union_id_hash,
+            active_subject_hash, active_user_id, invite_id, status, created_by, created_at
+        ) values (
+            #{userId}, #{appId}, #{subjectHash}, #{unionIdHash},
+            #{activeSubjectHash}, #{activeUserId}, #{inviteId}, #{status}, #{createdBy}, #{createdAt}
+        )
+    </insert>
+
+    <select id="selectActiveBindingBySubject" resultMap="SysAdminWechatBindingResult">
+        select binding_id, user_id, app_id, subject_hash, union_id_hash,
+               active_subject_hash, active_user_id, invite_id, status, created_by, created_at, revoked_at
+        from sys_admin_wechat_binding
+        where app_id = #{appId}
+          and active_subject_hash = #{subjectHash}
+          and status = '0'
+        limit 1
+    </select>
+
+    <select id="selectActiveBindingByUserId" resultMap="SysAdminWechatBindingResult">
+        select binding_id, user_id, app_id, subject_hash, union_id_hash,
+               active_subject_hash, active_user_id, invite_id, status, created_by, created_at, revoked_at
+        from sys_admin_wechat_binding
+        where active_user_id = #{userId}
+          and status = '0'
+        limit 1
+    </select>
+
+    <select id="selectActiveBoundUserIds" resultType="java.lang.Long">
+        select active_user_id
+        from sys_admin_wechat_binding
+        where status = '0'
+          and active_user_id is not null
+        order by active_user_id asc
+    </select>
+
+    <update id="revokeBindingByUserId">
+        update sys_admin_wechat_binding
+        set status = '1',
+            active_subject_hash = null,
+            active_user_id = null,
+            revoked_at = #{now}
+        where active_user_id = #{userId}
+          and status = '0'
+    </update>
+
+</mapper>

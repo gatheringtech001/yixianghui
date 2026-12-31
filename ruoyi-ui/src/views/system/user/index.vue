@@ -31,6 +31,9 @@
               <el-form-item label="创建时间">
                 <el-date-picker v-model="dateRange" style="width: 240px" value-format="yyyy-MM-dd" type="daterange" range-separator="-" start-placeholder="开始日期" end-placeholder="结束日期"></el-date-picker>
               </el-form-item>
+              <el-form-item label="账号筛选">
+                <el-switch v-model="onlyBackendAdmin" active-text="仅看后台管理员" @change="handleQuery" />
+              </el-form-item>
               <el-form-item>
                 <el-button type="primary" icon="el-icon-search" size="mini" @click="handleQuery">搜索</el-button>
                 <el-button icon="el-icon-refresh" size="mini" @click="resetQuery">重置</el-button>
@@ -40,6 +43,9 @@
             <el-row :gutter="10" class="mb8">
               <el-col :span="1.5">
                 <el-button type="primary" plain icon="el-icon-plus" size="mini" @click="handleAdd" v-hasPermi="['system:user:add']">新增</el-button>
+              </el-col>
+              <el-col :span="1.5">
+                <el-button type="success" plain icon="el-icon-link" size="mini" @click="openInviteDialog" v-hasPermi="['system:user:add']">微信邀请管理员</el-button>
               </el-col>
               <el-col :span="1.5">
                 <el-button type="success" plain icon="el-icon-edit" size="mini" :disabled="single" @click="handleUpdate" v-hasPermi="['system:user:edit']">修改</el-button>
@@ -69,6 +75,12 @@
                   <el-switch v-model="scope.row.status" active-value="0" inactive-value="1" @change="handleStatusChange(scope.row)"></el-switch>
                 </template>
               </el-table-column>
+              <el-table-column label="后台微信" align="center" width="110">
+                <template slot-scope="scope">
+                  <el-tag v-if="isWechatBound(scope.row.userId)" type="success" size="mini">已绑定</el-tag>
+                  <el-tag v-else type="info" size="mini">未绑定</el-tag>
+                </template>
+              </el-table-column>
               <el-table-column label="创建时间" align="center" prop="createTime" v-if="columns[7].visible" width="160">
                 <template slot-scope="scope">
                   <span>{{ parseTime(scope.row.createTime) }}</span>
@@ -83,6 +95,12 @@
                     <el-dropdown-menu slot="dropdown">
                       <el-dropdown-item command="handleResetPwd" icon="el-icon-key" v-hasPermi="['system:user:resetPwd']">重置密码</el-dropdown-item>
                       <el-dropdown-item command="handleAuthRole" icon="el-icon-circle-check" v-hasPermi="['system:user:edit']">分配角色</el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="isWechatBound(scope.row.userId)"
+                        command="handleUnbindWechat"
+                        icon="el-icon-close"
+                        v-hasPermi="['system:user:edit']"
+                      >解绑微信</el-dropdown-item>
                     </el-dropdown-menu>
                   </el-dropdown>
                 </template>
@@ -205,11 +223,110 @@
         <el-button @click="upload.open = false">取 消</el-button>
       </div>
     </el-dialog>
+
+    <!-- 微信邀请管理员对话框 -->
+    <el-dialog title="微信邀请管理员" :visible.sync="inviteDialog.open" width="760px" append-to-body>
+      <el-form ref="inviteForm" :model="inviteForm" :rules="inviteRules" label-width="96px" size="small">
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="预设角色" prop="presetRoleId">
+              <el-select v-model="inviteForm.presetRoleId" placeholder="请选择后台角色" style="width: 100%">
+                <el-option
+                  v-for="item in inviteDialog.assignableRoles"
+                  :key="item.roleId"
+                  :label="item.roleName"
+                  :value="item.roleId"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="归属部门" prop="presetDeptId">
+              <treeselect v-model="inviteForm.presetDeptId" :options="enabledDeptOptions" :show-count="true" placeholder="请选择部门" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="邀请备注" prop="inviteeLabel">
+              <el-input v-model="inviteForm.inviteeLabel" placeholder="例如：张三-运营主管" maxlength="64" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="有效期(小时)" prop="ttlHours">
+              <el-input-number v-model="inviteForm.ttlHours" :min="1" :max="72" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item>
+          <el-button type="primary" :loading="inviteDialog.creating" @click="submitCreateInvite">生成一次性邀请链接</el-button>
+        </el-form-item>
+      </el-form>
+
+      <el-alert
+        v-if="inviteDialog.generatedUrl"
+        type="success"
+        :closable="false"
+        style="margin-bottom: 16px"
+      >
+        <div slot="title">
+          一次性邀请链接（仅展示一次，有效至 {{ inviteDialog.generatedExpiresAt }}）：
+        </div>
+        <div style="display: flex; gap: 8px; margin-top: 8px; align-items: center;">
+          <el-input :value="inviteDialog.generatedUrl" readonly size="small" />
+          <el-button type="success" size="small" @click="copyInviteUrl">一键复制</el-button>
+        </div>
+      </el-alert>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; margin: 12px 0 8px;">
+        <span style="font-weight: 600; color: #303133;">历史邀请记录</span>
+        <el-button type="text" size="mini" icon="el-icon-refresh" @click="loadInviteHistory">刷新</el-button>
+      </div>
+      <el-table v-loading="inviteDialog.loadingList" :data="inviteDialog.list" size="mini" max-height="280">
+        <el-table-column label="备注" prop="inviteeLabel" min-width="110" :show-overflow-tooltip="true">
+          <template slot-scope="scope">{{ scope.row.inviteeLabel || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="预设角色" prop="presetRoleName" min-width="100" :show-overflow-tooltip="true" />
+        <el-table-column label="状态" align="center" width="84">
+          <template slot-scope="scope">
+            <el-tag v-if="scope.row.status === 'PENDING'" type="warning" size="mini">待使用</el-tag>
+            <el-tag v-else-if="scope.row.status === 'CONSUMED'" type="success" size="mini">已使用</el-tag>
+            <el-tag v-else-if="scope.row.status === 'REVOKED'" type="info" size="mini">已作废</el-tag>
+            <el-tag v-else type="danger" size="mini">已过期</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="开通账号" prop="consumedUserName" width="110" :show-overflow-tooltip="true">
+          <template slot-scope="scope">{{ scope.row.consumedUserName || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="有效期至" prop="expiresAt" width="150" />
+        <el-table-column label="操作" align="center" width="76">
+          <template slot-scope="scope">
+            <el-button
+              v-if="scope.row.status === 'PENDING'"
+              type="text"
+              size="mini"
+              style="color: #f56c6c"
+              v-hasPermi="['system:user:edit']"
+              @click="handleRevokeInvite(scope.row)"
+            >作废</el-button>
+            <span v-else style="color: #c0c4cc">-</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
 <script>
 import { listUser, getUser, delUser, addUser, updateUser, resetUserPwd, changeUserStatus, deptTreeSelect } from "@/api/system/user";
+import {
+  createAdminWechatInvite,
+  listAdminWechatInvites,
+  revokeAdminWechatInvite,
+  listAssignableAdminRoles,
+  listAdminWechatBindings,
+  unbindAdminWechat
+} from "@/api/system/adminInvite";
 import { getToken } from "@/utils/auth";
 import Treeselect from "@riophae/vue-treeselect";
 import "@riophae/vue-treeselect/dist/vue-treeselect.css";
@@ -254,6 +371,31 @@ export default {
       postOptions: [],
       // 角色选项
       roleOptions: [],
+      // 仅看后台管理员开关
+      onlyBackendAdmin: false,
+      // 已绑定原生微信的用户 ID 集合
+      boundWechatUserIds: [],
+      // 微信邀请管理员弹窗状态
+      inviteDialog: {
+        open: false,
+        creating: false,
+        loadingList: false,
+        assignableRoles: [],
+        list: [],
+        generatedUrl: "",
+        generatedExpiresAt: ""
+      },
+      inviteForm: {
+        presetRoleId: undefined,
+        presetDeptId: 100,
+        inviteeLabel: "",
+        ttlHours: 24
+      },
+      inviteRules: {
+        presetRoleId: [
+          { required: true, message: "请选择要授予的后台角色", trigger: "change" }
+        ]
+      },
       // 表单参数
       form: {},
       defaultProps: {
@@ -343,12 +485,25 @@ export default {
     /** 查询用户列表 */
     getList() {
       this.loading = true;
-      listUser(this.addDateRange(this.queryParams, this.dateRange)).then(response => {
+      const params = this.addDateRange(this.queryParams, this.dateRange);
+      if (this.onlyBackendAdmin) {
+        params.params = Object.assign({}, params.params, { onlyBackendAdmin: "true" });
+      }
+      listUser(params).then(response => {
           this.userList = response.rows;
           this.total = response.total;
           this.loading = false;
         }
       );
+      this.loadWechatBindings();
+    },
+    loadWechatBindings() {
+      listAdminWechatBindings().then(res => {
+        this.boundWechatUserIds = Array.isArray(res.data) ? res.data : [];
+      }).catch(() => {});
+    },
+    isWechatBound(userId) {
+      return this.boundWechatUserIds.indexOf(userId) !== -1;
     },
     /** 查询部门下拉树结构 */
     getDeptTree() {
@@ -422,6 +577,7 @@ export default {
     /** 重置按钮操作 */
     resetQuery() {
       this.dateRange = [];
+      this.onlyBackendAdmin = false;
       this.resetForm("queryForm");
       this.queryParams.deptId = undefined;
       this.$refs.tree.setCurrentKey(null);
@@ -441,6 +597,9 @@ export default {
           break;
         case "handleAuthRole":
           this.handleAuthRole(row);
+          break;
+        case "handleUnbindWechat":
+          this.handleUnbindWechat(row);
           break;
         default:
           break;
@@ -495,6 +654,90 @@ export default {
     handleAuthRole: function(row) {
       const userId = row.userId;
       this.$router.push("/system/user-auth/role/" + userId);
+    },
+    /** 打开微信邀请管理员弹窗 */
+    openInviteDialog() {
+      this.inviteDialog.open = true;
+      this.inviteDialog.generatedUrl = "";
+      this.inviteDialog.generatedExpiresAt = "";
+      this.inviteForm = {
+        presetRoleId: undefined,
+        presetDeptId: 100,
+        inviteeLabel: "",
+        ttlHours: 24
+      };
+      listAssignableAdminRoles().then(res => {
+        this.inviteDialog.assignableRoles = Array.isArray(res.data) ? res.data : [];
+      });
+      this.loadInviteHistory();
+    },
+    loadInviteHistory() {
+      this.inviteDialog.loadingList = true;
+      listAdminWechatInvites({ pageNum: 1, pageSize: 20 }).then(res => {
+        this.inviteDialog.list = Array.isArray(res.rows) ? res.rows : [];
+      }).finally(() => {
+        this.inviteDialog.loadingList = false;
+      });
+    },
+    submitCreateInvite() {
+      this.$refs["inviteForm"].validate(valid => {
+        if (!valid) return;
+        this.inviteDialog.creating = true;
+        createAdminWechatInvite(this.inviteForm).then(res => {
+          const data = res.data || {};
+          this.inviteDialog.generatedUrl = data.inviteUrl || "";
+          this.inviteDialog.generatedExpiresAt = data.expiresAt || "";
+          this.$modal.msgSuccess("邀请链接已生成，请复制发送给被邀请人");
+          this.loadInviteHistory();
+        }).finally(() => {
+          this.inviteDialog.creating = false;
+        });
+      });
+    },
+    copyInviteUrl() {
+      const url = this.inviteDialog.generatedUrl;
+      if (!url) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => {
+          this.$modal.msgSuccess("邀请链接已复制");
+        }).catch(() => {
+          this.fallbackCopy(url);
+        });
+      } else {
+        this.fallbackCopy(url);
+      }
+    },
+    fallbackCopy(text) {
+      const input = document.createElement("textarea");
+      input.value = text;
+      input.style.position = "fixed";
+      input.style.opacity = "0";
+      document.body.appendChild(input);
+      input.select();
+      try {
+        document.execCommand("copy");
+        this.$modal.msgSuccess("邀请链接已复制");
+      } catch (e) {
+        this.$modal.msgWarning("请手动复制上方邀请链接");
+      } finally {
+        document.body.removeChild(input);
+      }
+    },
+    handleRevokeInvite(row) {
+      this.$modal.confirm('确认作废该邀请链接（备注：' + (row.inviteeLabel || row.tokenPrefix) + '）吗？作废后链接将立即失效。').then(() => {
+        return revokeAdminWechatInvite(row.inviteId);
+      }).then(() => {
+        this.$modal.msgSuccess("已作废");
+        this.loadInviteHistory();
+      }).catch(() => {});
+    },
+    handleUnbindWechat(row) {
+      this.$modal.confirm('确认解绑管理员「' + row.userName + '」的后台微信登录绑定吗？').then(() => {
+        return unbindAdminWechat(row.userId);
+      }).then(() => {
+        this.$modal.msgSuccess("已解绑微信");
+        this.loadWechatBindings();
+      }).catch(() => {});
     },
     /** 提交按钮 */
     submitForm: function() {
