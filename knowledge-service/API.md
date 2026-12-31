@@ -14,8 +14,37 @@
 `GET https://gatheringtech.com/knowledge/documents?id=<目录中的文档ID>`
 
 沿用查询令牌。仅允许读取目录中存在的精确 ID，从飞书读取完整原文，保持原文顺序；不调用向量搜索、候选排序或摘要模型。
-返回 `complete: true` 和 `document`（`id`、`sourceId`、`sourceType`、`title`、`sourceUrl`、`updatedAt`、`text`）。`updatedAt` 为目录索引时间，正文为本次源站读取结果。
+返回 `complete: true` 和 `document`（`id`、`sourceId`、`sourceType`、`title`、`sourceUrl`、`updatedAt`、`text`）。`updatedAt` 为目录索引时间，正文为本次源站读取结果及（若有）独立维护的已上架报价区。
 未授权返回 401，非 GET 返回 405，非法 ID 返回 400，目录中无此文档返回 404；源站失败或正文为空返回 503，不以相似文档或搜索片段替代。
+
+### 逸享荟已上架住宿报价（本地管理，公网只读）
+
+精确正文在原文开头（若存在 YAML 头则在其后）合成一个带
+`YXH_PUBLISHED_QUOTES_START/END` 标记的住宿价目表；没有有效报价则保留原文。
+`quoteProjection: 1` 表示服务器已启用此投影，不表示该文档一定包含报价。
+原始飞书正文、原始链接、目录和已有 Qdrant 文字/媒体索引不改变；`/ask` 和 `/search`
+仍按原索引查找，不保证包含此投影。价目表是上架基础报价，不等于实时可订库存，
+日期、入住人数、适用条件和调整额以下单核对为准。
+
+```sh
+node --env-file=<受保护查询凭据文件> knowledge-service/sync-published-quotes.mjs --dry-run --all
+node --env-file=<受保护配置文件> knowledge-service/sync-published-quotes.mjs --apply --goods-id 32
+```
+
+选择器三选一：`--all`、`--goods-id ID`、`--title TITLE`（精确归一化商品/文档标题）。
+`--dry-run` 只发 GET；`--apply` 只能在运行服务的可信主机、使用受限服务身份执行；
+不存在公网写接口。默认状态文件 `/var/lib/yixianghui-knowledge/published-quotes.json`，
+可在 CLI 与服务中统一设置绝对路径 `KNOWLEDGE_QUOTE_STATE_FILE`，不要指向原文或媒体文件。
+单基地 `--apply --goods-id ID --clear` 只清除现有报价区；不会删除文档。
+写入前检查投影、精确 ID/标题及原文，取本地独占锁，再原子替换独立状态文件，
+随后通过同一线上 GET 逐文档核对生成块和原文。回读错误意味着提交状态待核，
+不要盲目重试或恢复媒体。如独占锁因进程异常遗留，先确认没有在跑的报价写入再人工恢复。
+
+语雀周更照常更新飞书/索引，不读写这份报价状态。商品周更确认上架成功后在可信服务端调用
+同一 CLI；新建/迁移文档的绑定可通过完整目录同步成功后的同一命令补齐。
+遇到同名或一对多，或原文已经含保留标记，先纠正来源，不做猜测写入。
+全量更新不会仅因缺席商品列表就清除报价：还须通过商品详情确认下架或不再是旅居商品；
+无法从详情确认时停止，不更改状态文件。
 
 ## 完整媒体目录与视觉标签
 
