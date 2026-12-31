@@ -50,8 +50,11 @@ guanjia:
     expected-service: gathering-guanjia
     inbound-secret: ${GUANJIA_SYNC_TO_NATIVE_SECRET:}
     inbound-secret-previous: ${GUANJIA_SYNC_TO_NATIVE_SECRET_PREVIOUS:}
-    guanjia-origin: https://gatheringtech.com
-    guanjia-revoke-path: /guanjia/api/internal/native-sync/revoke
+    guanjia-origin: https://gatheringtech.com/guanjia
+    # Nginx location ^~ /guanjia/ proxy_pass http://127.0.0.1:4318/; 会剥离 /guanjia 前缀
+    # 公开 URL 自动规范化为 https://gatheringtech.com/guanjia/api/internal/native-sync/revoke，
+    # HMAC 签名 canonical path 固定使用剥离前缀后的 /api/internal/native-sync/revoke
+    revoke-path: /api/internal/native-sync/revoke
     outbound-secret: ${NATIVE_SYNC_TO_GUANJIA_SECRET:}
     default-dept-id: 100
     # 仅允许配置非超管(role_id != 1)且非小程序纯前端(role_id != 102)的启用中后台角色 ID
