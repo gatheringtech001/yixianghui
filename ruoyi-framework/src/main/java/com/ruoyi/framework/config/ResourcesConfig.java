@@ -1,13 +1,17 @@
 package com.ruoyi.framework.config;
 
 import java.util.concurrent.TimeUnit;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.CacheControl;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
+import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -25,6 +29,9 @@ public class ResourcesConfig implements WebMvcConfigurer
 {
     @Autowired
     private RepeatSubmitInterceptor repeatSubmitInterceptor;
+
+    @Value("${security.cors.allowed-origins:https://shzxj.lk01.cn,https://gatheringtech.com,http://localhost:*,http://127.0.0.1:*}")
+    private String allowedOriginPatterns;
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry)
@@ -46,27 +53,42 @@ public class ResourcesConfig implements WebMvcConfigurer
     public void addInterceptors(InterceptorRegistry registry)
     {
         registry.addInterceptor(repeatSubmitInterceptor).addPathPatterns("/**");
+        // P0-2：对静态上传目录 /profile/** 强制添加 X-Content-Type-Options: nosniff 与防脚本执行 CSP
+        registry.addInterceptor(new HandlerInterceptor()
+        {
+            @Override
+            public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
+            {
+                response.setHeader("X-Content-Type-Options", "nosniff");
+                response.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; media-src 'self'; sandbox");
+                return true;
+            }
+        }).addPathPatterns(Constants.RESOURCE_PREFIX + "/**");
     }
 
     /**
-     * 跨域配置
+     * 跨域配置（P0-5：收窄为配置化白名单域名，禁止通配 "*"）
      */
     @Bean
     public CorsFilter corsFilter()
     {
         CorsConfiguration config = new CorsConfiguration();
-        // 设置访问源地址
-        config.addAllowedOriginPattern("*");
-        // 设置访问源请求头
+        String origins = (allowedOriginPatterns == null || allowedOriginPatterns.trim().isEmpty())
+                ? "https://shzxj.lk01.cn,https://gatheringtech.com,http://localhost:*,http://127.0.0.1:*"
+                : allowedOriginPatterns;
+        for (String item : origins.split(","))
+        {
+            String trimmed = item.trim();
+            if (!trimmed.isEmpty() && !"*".equals(trimmed))
+            {
+                config.addAllowedOriginPattern(trimmed);
+            }
+        }
         config.addAllowedHeader("*");
-        // 设置访问源请求方法
         config.addAllowedMethod("*");
-        // 有效期 1800秒
         config.setMaxAge(1800L);
-        // 添加映射路径，拦截一切请求
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);
-        // 返回新的CorsFilter
         return new CorsFilter(source);
     }
 }

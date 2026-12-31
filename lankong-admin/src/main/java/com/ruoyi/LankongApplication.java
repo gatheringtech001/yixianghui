@@ -18,6 +18,6 @@ public class LankongApplication
     {
         // System.setProperty("spring.devtools.restart.enabled", "false");
         SpringApplication.run(LankongApplication.class, args);
-        System.out.println("(♥◠‿◠)ﾉﾞ  智享居管理系统启动成功   ლ(´ڡ`ლ)ﾞ  ");
+        System.out.println("(♥◠‿◠)ﾉﾞ  逸享荟后台管理系统启动成功   ლ(´ڡ`ლ)ﾞ  ");
     }
 }

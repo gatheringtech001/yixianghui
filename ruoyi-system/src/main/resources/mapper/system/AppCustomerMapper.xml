@@ -139,10 +139,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
                 )
             </if>
             <if test="params != null and params.beginSignTime != null and params.beginSignTime != ''">
-                and date_format(c.sign_time,'%y%m%d') &gt;= date_format(#{params.beginSignTime},'%y%m%d')
+                and c.sign_time &gt;= #{params.beginSignTime}
             </if>
             <if test="params != null and params.endSignTime != null and params.endSignTime != ''">
-                and date_format(c.sign_time,'%y%m%d') &lt;= date_format(#{params.endSignTime},'%y%m%d')
+                and c.sign_time &lt; DATE_ADD(#{params.endSignTime}, INTERVAL 1 DAY)
             </if>
             <if test="userId != null "> and c.user_id = #{userId}</if>
             <if test="customerName != null  and customerName != ''"> and c.customer_name like concat('%', #{customerName}, '%')</if>

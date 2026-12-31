@@ -2,6 +2,7 @@ package com.ruoyi.system.service.impl;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import javax.validation.Validator;
 
@@ -305,7 +306,12 @@ public class SysUserServiceImpl implements ISysUserService
         userPostMapper.deleteUserPostByUserId(userId);
         // 新增用户与岗位管理
         insertUserPost(user);
-        return userMapper.updateUser(user);
+        int rows = userMapper.updateUser(user);
+        if (rows > 0)
+        {
+            evictUserCache(userId);
+        }
+        return rows;
     }
 
     /**
@@ -331,7 +337,12 @@ public class SysUserServiceImpl implements ISysUserService
     @Override
     public int updateUserStatus(SysUser user)
     {
-        return userMapper.updateUser(user);
+        int rows = userMapper.updateUser(user);
+        if (rows > 0 && user != null)
+        {
+            evictUserCache(user.getUserId());
+        }
+        return rows;
     }
 
     /**
@@ -343,7 +354,12 @@ public class SysUserServiceImpl implements ISysUserService
     @Override
     public int updateUserProfile(SysUser user)
     {
-        return userMapper.updateUser(user);
+        int rows = userMapper.updateUser(user);
+        if (rows > 0 && user != null)
+        {
+            evictUserCache(user.getUserId());
+        }
+        return rows;
     }
 
     /**
@@ -454,7 +470,12 @@ public class SysUserServiceImpl implements ISysUserService
         userRoleMapper.deleteUserRoleByUserId(userId);
         // 删除用户与岗位表
         userPostMapper.deleteUserPostByUserId(userId);
-        return userMapper.deleteUserById(userId);
+        int rows = userMapper.deleteUserById(userId);
+        if (rows > 0)
+        {
+            evictUserCache(userId);
+        }
+        return rows;
     }
 
     /**
@@ -476,7 +497,15 @@ public class SysUserServiceImpl implements ISysUserService
         userRoleMapper.deleteUserRole(userIds);
         // 删除用户与岗位关联
         userPostMapper.deleteUserPost(userIds);
-        return userMapper.deleteUserByIds(userIds);
+        int rows = userMapper.deleteUserByIds(userIds);
+        if (rows > 0 && userIds != null)
+        {
+            for (Long userId : userIds)
+            {
+                evictUserCache(userId);
+            }
+        }
+        return rows;
     }
 
     /**
@@ -565,16 +594,21 @@ public class SysUserServiceImpl implements ISysUserService
     }
 
     /**
-     * 根据用户ID获取顾问信息
+     * 根据用户ID获取顾问信息（P1-6：补齐 30 分钟 TTL）
      * @param userId
      * @return
      */
     public AppConsultant getCacheConsultantByUserId(Long userId) {
-        AppConsultant consultant = SpringUtils.getBean(RedisCache.class).getCacheObject(CacheConstants.CONSULTANT_KEY +"by_user_id:" + userId);
+        if (userId == null) {
+            return null;
+        }
+        RedisCache cache = getRedisCacheOrNull();
+        String key = CacheConstants.CONSULTANT_KEY + "by_user_id:" + userId;
+        AppConsultant consultant = cache == null ? null : cache.getCacheObject(key);
         if (consultant == null) {
             consultant = consultantService.selectAppConsultantByUserId(userId);
-            if (consultant != null) {
-                SpringUtils.getBean(RedisCache.class).setCacheObject(CacheConstants.CONSULTANT_KEY +"by_user_id:" + userId, consultant);
+            if (consultant != null && cache != null) {
+                cache.setCacheObject(key, consultant, Integer.valueOf(30), TimeUnit.MINUTES);
             }
         }
         return consultant;
@@ -591,16 +625,21 @@ public class SysUserServiceImpl implements ISysUserService
     }
 
     /**
-     * 根据用户ID获取客户信息
+     * 根据用户ID获取客户信息（P1-6：补齐 30 分钟 TTL）
      * @param userId
      * @return
      */
     public AppCustomer getCacheCustomerByUserId(Long userId) {
-        AppCustomer customer = SpringUtils.getBean(RedisCache.class).getCacheObject(CacheConstants.CUSTOMER_KEY +"by_user_id:" + userId);
+        if (userId == null) {
+            return null;
+        }
+        RedisCache cache = getRedisCacheOrNull();
+        String key = CacheConstants.CUSTOMER_KEY + "by_user_id:" + userId;
+        AppCustomer customer = cache == null ? null : cache.getCacheObject(key);
         if (customer == null) {
             customer = customerService.selectAppCustomerByUserId(userId);
-            if (customer != null) {
-                SpringUtils.getBean(RedisCache.class).setCacheObject(CacheConstants.CUSTOMER_KEY +"by_user_id:" + userId, customer);
+            if (customer != null && cache != null) {
+                cache.setCacheObject(key, customer, Integer.valueOf(30), TimeUnit.MINUTES);
             }
         }
         return customer;
@@ -618,13 +657,42 @@ public class SysUserServiceImpl implements ISysUserService
 
     @Override
     public SysUser getCacheUserById(Long userId) {
-        SysUser user = SpringUtils.getBean(RedisCache.class).getCacheObject(CacheConstants.SYS_USER +"id:" + userId);
-        if(null==user){
+        if (userId == null) {
+            return null;
+        }
+        RedisCache cache = getRedisCacheOrNull();
+        String key = CacheConstants.SYS_USER + "id:" + userId;
+        SysUser user = cache == null ? null : cache.getCacheObject(key);
+        if (null == user) {
             user = userMapper.selectUserById(userId);
-            if(null!=user){
-                SpringUtils.getBean(RedisCache.class).setCacheObject(CacheConstants.SYS_USER +"id:" + userId, user);
+            if (null != user && cache != null) {
+                cache.setCacheObject(key, user, Integer.valueOf(30), TimeUnit.MINUTES);
             }
         }
         return user;
+    }
+
+    private void evictUserCache(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        RedisCache cache = getRedisCacheOrNull();
+        if (cache == null) {
+            return;
+        }
+        try {
+            cache.deleteObject(CacheConstants.SYS_USER + "id:" + userId);
+            cache.deleteObject(CacheConstants.CUSTOMER_KEY + "by_user_id:" + userId);
+        } catch (RuntimeException e) {
+            log.warn("Failed to evict user cache for userId={}", userId, e);
+        }
+    }
+
+    private RedisCache getRedisCacheOrNull() {
+        try {
+            return SpringUtils.getBean(RedisCache.class);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 }

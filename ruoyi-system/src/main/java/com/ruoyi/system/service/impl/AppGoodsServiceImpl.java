@@ -97,10 +97,27 @@ public class AppGoodsServiceImpl implements IAppGoodsService
     public List<AppGoods> selectAppGoodsList(AppGoods appGoods)
     {
         List<AppGoods> list = appGoodsMapper.selectAppGoodsList(appGoods);
-        if (list != null) {
+        if (list != null && !list.isEmpty()) {
+            List<Long> educationGoodsIds = new ArrayList<Long>();
             for (AppGoods goods : list) {
-                if (goods != null && "education".equals(goods.getGoodsType())) {
-                    goods.setEducationExt(appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsId(goods.getGoodsId()));
+                if (goods != null && "education".equals(goods.getGoodsType()) && goods.getGoodsId() != null) {
+                    educationGoodsIds.add(goods.getGoodsId());
+                }
+            }
+            if (!educationGoodsIds.isEmpty()) {
+                List<AppGoodsEducationExt> extList = appGoodsEducationExtMapper.selectAppGoodsEducationExtByGoodsIds(educationGoodsIds);
+                Map<Long, AppGoodsEducationExt> extByGoodsId = new HashMap<Long, AppGoodsEducationExt>();
+                if (extList != null) {
+                    for (AppGoodsEducationExt ext : extList) {
+                        if (ext != null && ext.getGoodsId() != null) {
+                            extByGoodsId.put(ext.getGoodsId(), ext);
+                        }
+                    }
+                }
+                for (AppGoods goods : list) {
+                    if (goods != null && "education".equals(goods.getGoodsType()) && goods.getGoodsId() != null) {
+                        goods.setEducationExt(extByGoodsId.get(goods.getGoodsId()));
+                    }
                 }
             }
         }

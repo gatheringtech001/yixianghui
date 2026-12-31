@@ -8,6 +8,7 @@ import java.util.Map;
 import javax.servlet.http.HttpServletResponse;
 import org.apache.commons.io.IOUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -50,6 +51,9 @@ public class GenController extends BaseController
 
     @Autowired
     private IGenTableColumnService genTableColumnService;
+
+    @Value("${gen.allow-dynamic-ddl:false}")
+    private boolean allowDynamicDdl;
 
     /**
      * 查询代码生成列表
@@ -122,13 +126,17 @@ public class GenController extends BaseController
     }
 
     /**
-     * 创建表结构（保存）
+     * 创建表结构（保存）（P2-2 安全加固：默认禁止动态 DDL，仅在显式开启 gen.allow-dynamic-ddl=true 时允许）
      */
     @PreAuthorize("@ss.hasRole('admin')")
     @Log(title = "创建表", businessType = BusinessType.OTHER)
     @PostMapping("/createTable")
     public AjaxResult createTableSave(String sql)
     {
+        if (!allowDynamicDdl)
+        {
+            return AjaxResult.error(403, "生产环境已禁用在线动态建表接口，请通过 SQL 迁移脚本变更表结构");
+        }
         try
         {
             SqlUtil.filterKeyword(sql);

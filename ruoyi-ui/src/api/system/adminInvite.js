@@ -42,6 +42,14 @@ export function listAdminWechatBindings() {
   })
 }
 
+// 查询由聚英管家托管的管理员用户ID列表
+export function listGuanjiaManagedUsers() {
+  return request({
+    url: '/system/admin-invites/managed',
+    method: 'get'
+  })
+}
+
 // 解绑指定管理员的后台原生微信绑定
 export function unbindAdminWechat(userId) {
   return request({

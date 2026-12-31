@@ -35,6 +35,14 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where goods_id = #{goodsId}
     </select>
 
+    <select id="selectAppGoodsEducationExtByGoodsIds" resultMap="AppGoodsEducationExtResult">
+        <include refid="selectAppGoodsEducationExtVo"/>
+        where goods_id in
+        <foreach collection="goodsIds" item="gid" open="(" separator="," close=")">
+            #{gid}
+        </foreach>
+    </select>
+
     <insert id="insertAppGoodsEducationExt" parameterType="AppGoodsEducationExt" useGeneratedKeys="true" keyProperty="extId">
         insert into app_goods_education_ext
         <trim prefix="(" suffix=")" suffixOverrides=",">

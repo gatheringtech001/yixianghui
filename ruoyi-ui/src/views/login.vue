@@ -1,7 +1,7 @@
 <template>
   <div class="login">
     <el-form ref="loginForm" :model="loginForm" :rules="loginRules" class="login-form">
-      <h3 class="title">智享居后台管理系统</h3>
+      <h3 class="title">逸享荟后台管理系统</h3>
       <el-form-item>
         <el-button type="success" style="width:100%;" @click="wechatLogin">微信登录</el-button>
       </el-form-item>
@@ -40,7 +40,6 @@
           <img :src="codeUrl" @click="getCode" class="login-code-img"/>
         </div>
       </el-form-item>
-      <el-checkbox v-model="loginForm.rememberMe" style="margin:0px 0px 25px 0px;">记住密码</el-checkbox>
       <el-form-item style="width:100%;">
         <el-button
           :loading="loading"
@@ -56,40 +55,17 @@
           <router-link class="link-type" :to="'/register'">立即注册</router-link>
         </div>
       </el-form-item>
-      <!--  第三方应用登录 -->
-<!--      <el-form-item style="width:100%;">-->
-<!--        <div class="oauth-login" style="display:flex">-->
-<!--          <div class="oauth-login-item" @click="doSocialLogin('gitee')">-->
-<!--            <svg-icon icon-class="gitee" style="height:1.2em" />-->
-<!--            <span>Gitee</span>-->
-<!--          </div>-->
-<!--          <div class="oauth-login-item" @click="doSocialLogin('github')">-->
-<!--            <svg-icon icon-class="github" style="height:1.2em" />-->
-<!--            <span>Github</span>-->
-<!--          </div>-->
-<!--          <div class="oauth-login-item" @click="doSocialLogin('weixin')">-->
-<!--            <svg-icon icon-class="weixin" style="height:1.2em" />-->
-<!--            <span>Weixin</span>-->
-<!--          </div>-->
-<!--          <div class="oauth-login-item" @click="doSocialLogin('qq')">-->
-<!--            <svg-icon icon-class="qq" style="height:1.2em" />-->
-<!--            <span>QQ</span>-->
-<!--          </div>-->
-<!--        </div>-->
-<!--      </el-form-item>-->
     </el-form>
     <!--  底部  -->
     <div class="el-login-footer">
-      <span>Copyright © 2018-2024 ruoyi.vip All Rights Reserved.</span>
+      <span>Copyright © 2026 逸享荟后台管理系统 All Rights Reserved.</span>
     </div>
   </div>
 </template>
 
 <script>
 import { getCodeImg } from "@/api/login";
-import { authBinding } from "@/api/system/auth";
 import Cookies from "js-cookie";
-import { encrypt, decrypt } from '@/utils/jsencrypt'
 
 export default {
   name: "Login",
@@ -99,7 +75,6 @@ export default {
       loginForm: {
         username: "",
         password: "",
-        rememberMe: false,
         code: "",
         uuid: ""
       },
@@ -144,28 +119,20 @@ export default {
       });
     },
     getCookie() {
+      // P0-4：清理旧版本可能残留在浏览器的加密密码 Cookie，禁止在 Cookie 保存密码
+      Cookies.remove("password");
+      Cookies.remove("rememberMe");
       const username = Cookies.get("username");
-      const password = Cookies.get("password");
-      const rememberMe = Cookies.get('rememberMe')
-      this.loginForm = {
-        username: username === undefined ? this.loginForm.username : username,
-        password: password === undefined ? this.loginForm.password : decrypt(password),
-        rememberMe: rememberMe === undefined ? false : Boolean(rememberMe)
-      };
+      if (username !== undefined) {
+        this.loginForm.username = username;
+      }
     },
     handleLogin() {
       this.$refs.loginForm.validate(valid => {
         if (valid) {
           this.loading = true;
-          if (this.loginForm.rememberMe) {
-            Cookies.set("username", this.loginForm.username, { expires: 30 });
-            Cookies.set("password", encrypt(this.loginForm.password), { expires: 30 });
-            Cookies.set('rememberMe', this.loginForm.rememberMe, { expires: 30 });
-          } else {
-            Cookies.remove("username");
-            Cookies.remove("password");
-            Cookies.remove('rememberMe');
-          }
+          Cookies.remove("password");
+          Cookies.remove("rememberMe");
           this.$store.dispatch("Login", this.loginForm).then(() => {
             this.$router.push({ path: this.redirect || "/" }).catch(()=>{});
           }).catch(() => {
@@ -175,11 +142,6 @@ export default {
             }
           });
         }
-      });
-    },
-    doSocialLogin(source) {
-      authBinding(source).then(res => {
-        top.location.href = res.msg;
       });
     }
   }

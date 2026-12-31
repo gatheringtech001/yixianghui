@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.GuanjiaAccountSyncMapper">
+
+    <resultMap id="SysGuanjiaAccountLinkResult" type="com.ruoyi.system.domain.SysGuanjiaAccountLink">
+        <id     property="linkId"             column="link_id" />
+        <result property="guanjiaAccountId"   column="guanjia_account_id" />
+        <result property="nativeUserId"       column="native_user_id" />
+        <result property="guanjiaRole"        column="guanjia_role" />
+        <result property="lastAppliedVersion" column="last_applied_version" />
+        <result property="lastEventId"        column="last_event_id" />
+        <result property="syncStatus"         column="sync_status" />
+        <result property="createdAt"          column="created_at" />
+        <result property="updatedAt"          column="updated_at" />
+    </resultMap>
+
+    <resultMap id="SysGuanjiaSyncOutboxResult" type="com.ruoyi.system.domain.SysGuanjiaSyncOutbox">
+        <id     property="id"               column="id" />
+        <result property="eventId"          column="event_id" />
+        <result property="action"           column="action" />
+        <result property="guanjiaAccountId" column="guanjia_account_id" />
+        <result property="nativeUserId"     column="native_user_id" />
+        <result property="payloadJson"      column="payload_json" />
+        <result property="status"           column="status" />
+        <result property="attempts"         column="attempts" />
+        <result property="nextAttemptAt"    column="next_attempt_at" />
+        <result property="lastError"        column="last_error" />
+        <result property="createdAt"        column="created_at" />
+        <result property="updatedAt"        column="updated_at" />
+    </resultMap>
+
+    <select id="selectLinkByGuanjiaAccountId" resultMap="SysGuanjiaAccountLinkResult">
+        select link_id, guanjia_account_id, native_user_id, guanjia_role,
+               last_applied_version, last_event_id, sync_status, created_at, updated_at
+        from sys_guanjia_account_link
+        where guanjia_account_id = #{guanjiaAccountId}
+        limit 1
+    </select>
+
+    <select id="selectLinkByNativeUserId" resultMap="SysGuanjiaAccountLinkResult">
+        select link_id, guanjia_account_id, native_user_id, guanjia_role,
+               last_applied_version, last_event_id, sync_status, created_at, updated_at
+        from sys_guanjia_account_link
+        where native_user_id = #{nativeUserId}
+        limit 1
+    </select>
+
+    <select id="selectManagedNativeUserIds" resultType="java.lang.Long">
+        select native_user_id
+        from sys_guanjia_account_link
+        order by native_user_id asc
+    </select>
+
+    <insert id="insertLink" parameterType="com.ruoyi.system.domain.SysGuanjiaAccountLink"
+            useGeneratedKeys="true" keyProperty="linkId">
+        insert into sys_guanjia_account_link (
+            guanjia_account_id, native_user_id, guanjia_role,
+            last_applied_version, last_event_id, sync_status, created_at, updated_at
+        ) values (
+            #{guanjiaAccountId}, #{nativeUserId}, #{guanjiaRole},
+            #{lastAppliedVersion}, #{lastEventId}, #{syncStatus}, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updateLink" parameterType="com.ruoyi.system.domain.SysGuanjiaAccountLink">
+        update sys_guanjia_account_link
+        set guanjia_role = #{guanjiaRole},
+            last_applied_version = #{lastAppliedVersion},
+            last_event_id = #{lastEventId},
+            sync_status = #{syncStatus},
+            updated_at = #{updatedAt}
+        where link_id = #{linkId}
+    </update>
+
+    <insert id="insertOutbox" parameterType="com.ruoyi.system.domain.SysGuanjiaSyncOutbox"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into sys_guanjia_sync_outbox (
+            event_id, action, guanjia_account_id, native_user_id,
+            payload_json, status, attempts, next_attempt_at, last_error, created_at, updated_at
+        ) values (
+            #{eventId}, #{action}, #{guanjiaAccountId}, #{nativeUserId},
+            #{payloadJson}, #{status}, #{attempts}, #{nextAttemptAt}, #{lastError}, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <select id="selectDueOutbox" resultMap="SysGuanjiaSyncOutboxResult">
+        select id, event_id, action, guanjia_account_id, native_user_id,
+               payload_json, status, attempts, next_attempt_at, last_error, created_at, updated_at
+        from sys_guanjia_sync_outbox
+        where status in ('PENDING', 'FAILED')
+          and next_attempt_at &lt;= #{now}
+        order by id asc
+        limit #{limit}
+    </select>
+
+    <update id="markOutboxSent">
+        update sys_guanjia_sync_outbox
+        set status = 'SENT',
+            last_error = '',
+            updated_at = #{now}
+        where id = #{id}
+    </update>
+
+    <update id="markOutboxRetry">
+        update sys_guanjia_sync_outbox
+        set status = #{status},
+            attempts = #{attempts},
+            next_attempt_at = #{nextAttemptAt},
+            last_error = #{lastError},
+            updated_at = #{now}
+        where id = #{id}
+    </update>
+
+</mapper>

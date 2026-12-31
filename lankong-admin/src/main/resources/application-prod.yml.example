@@ -1,0 +1,76 @@
+# 逸享荟后台管理系统生产环境配置模板（仅包含键名与安全默认值，严禁向 Git 提交任何真实秘钥！）
+# 生产部署时请在宿主机外部配置或 systemd 环境变量中注入以下必需项。
+
+server:
+  port: 8080
+
+spring:
+  datasource:
+    druid:
+      master:
+        url: jdbc:mysql://127.0.0.1:3306/lk-shzxj?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&useSSL=true&serverTimezone=GMT%2B8
+        username: ${MYSQL_USERNAME:}
+        password: ${MYSQL_PASSWORD:}
+      statViewServlet:
+        enabled: false
+  redis:
+    host: 127.0.0.1
+    port: 6379
+    password: ${REDIS_PASSWORD:}
+
+token:
+  header: Authorization
+  secret: ${TOKEN_SECRET:}
+  expireTime: 30
+
+# P0-3：生产关闭 Swagger 与在线动态 DDL
+swagger:
+  enabled: false
+
+gen:
+  allow-dynamic-ddl: false
+
+# P0-5：CORS 允许的来源白名单（禁止配置 "*"）
+security:
+  cors:
+    allowed-origins: https://shzxj.lk01.cn,https://gatheringtech.com
+
+# 原生微信服务号登录与方案 B 管理员邀请（与聚英管家共用同一服务号 appId）
+native:
+  wechat:
+    origin: https://shzxj.lk01.cn
+    app-id: ${NATIVE_WECHAT_APP_ID:}
+    app-secret: ${NATIVE_WECHAT_APP_SECRET:}
+    # 存量老静态绑定（过渡期只读兜底，迁完后可清空）
+    members: ${NATIVE_WECHAT_MEMBERS:}
+
+# M2 聚英管家 ↔ 逸享荟老后台管理员账号同步（独立双秘钥，每组 >= 64 字符随机熵）
+guanjia:
+  sync:
+    expected-service: gathering-guanjia
+    inbound-secret: ${GUANJIA_SYNC_TO_NATIVE_SECRET:}
+    inbound-secret-previous: ${GUANJIA_SYNC_TO_NATIVE_SECRET_PREVIOUS:}
+    guanjia-origin: https://gatheringtech.com
+    guanjia-revoke-path: /guanjia/api/internal/native-sync/revoke
+    outbound-secret: ${NATIVE_SYNC_TO_GUANJIA_SECRET:}
+    default-dept-id: 100
+    # 仅允许配置非超管(role_id != 1)且非小程序纯前端(role_id != 102)的启用中后台角色 ID
+    role-map:
+      admin: ${GUANJIA_SYNC_ROLE_ADMIN:}
+      operator: ${GUANJIA_SYNC_ROLE_OPERATOR:}
+      # viewer 留空表示不授予老后台登录权（fail-closed）
+      viewer: ${GUANJIA_SYNC_ROLE_VIEWER:}
+
+# 微信小程序与支付
+wx:
+  mnp:
+    appId: ${WX_MNP_APP_ID:}
+    appSecret: ${WX_MNP_APP_SECRET:}
+  pay:
+    appId: ${WX_PAY_APP_ID:}
+    merchantId: ${WX_PAY_MERCHANT_ID:}
+    apiV3Key: ${WX_PAY_API_V3_KEY:}
+
+# 达人中心内部 HMAC 通道（与管家同步完全隔离）
+TALENT_CENTER_SERVICE_ID: ${TALENT_CENTER_SERVICE_ID:}
+TALENT_CENTER_SERVICE_SECRET: ${TALENT_CENTER_SERVICE_SECRET:}
